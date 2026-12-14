@@ -1,303 +1,69 @@
 import React, { useState } from 'react';
-import {
-  AppBar,
-  Toolbar,
-  IconButton,
-  Typography,
-  Drawer,
-  List,
-  ListItem,
-  ListItemIcon,
-  ListItemText,
-  Box,
-  useTheme,
-  useMediaQuery,
-  ListItemButton,
-  Divider,
-  Avatar,
-  Tooltip,
-  Button,
-} from '@mui/material';
-import {
-  Menu as MenuIcon,
-  Dashboard as DashboardIcon,
-  AttachMoney as SaleIcon,
-  People as PeopleIcon,
-  Inventory as ProductsIcon,
-  Close as CloseIcon,
-  LightMode as LightModeIcon,
-  DarkMode as DarkModeIcon,
-  LocalShipping as LocalShippingIcon,
-  ReceiptLong as ReceiptLongIcon,
-  ShoppingCart as ShoppingCartIcon,
-  FlashOn as FlashOnIcon,
-} from '@mui/icons-material';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Box, Button, Drawer, IconButton, ListItemButton, Stack, Typography, useMediaQuery } from '@mui/material';
+import { Menu, Close, SpaceDashboardOutlined, ReceiptLongOutlined, PlaylistAdd, PeopleOutline,
+  Inventory2Outlined, LocalShippingOutlined, PaymentsOutlined, ShoppingCartOutlined,
+  Logout, LightModeOutlined, DarkModeOutlined, WaterDrop } from '@mui/icons-material';
+import { Link, useLocation } from 'react-router-dom';
 import { useThemeContext } from '../contexts/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 
-const drawerWidth = 240;
+const sections = [
+  ['Sales', [
+    ['Dashboard', '/', SpaceDashboardOutlined],
+    ['Daily Sales', '/sales', ReceiptLongOutlined],
+    ['Quick Entry', '/quick-entry', PlaylistAdd],
+  ]],
+  ['Directory', [
+    ['Customers', '/customers', PeopleOutline],
+    ['Products', '/products', Inventory2Outlined],
+    ['Delivery Companies', '/delivery-companies', LocalShippingOutlined],
+  ]],
+  ['Finance', [
+    ['Expenses', '/expenses', PaymentsOutlined],
+    ['Purchases', '/purchases', ShoppingCartOutlined],
+  ]],
+];
 
-const Navigation = () => {
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
-  const location = useLocation();
-  const navigate = useNavigate();
-  const { mode, toggleColorMode } = useThemeContext();
+export default function Navigation() {
+  const [open, setOpen] = useState(false);
+  const mobile = useMediaQuery('(max-width:899px)');
+  const { pathname } = useLocation();
   const { signOut } = useAuth();
-
-  const handleDrawerToggle = () => {
-    setMobileOpen(!mobileOpen);
-  };
-
-  const handleSignOut = async () => {
-    try {
-      await signOut();
-      navigate('/login');
-    } catch (error) {
-      console.error('Error signing out:', error.message);
-    }
-  };
-
-  const menuItems = [
-    { text: 'Dashboard', icon: <DashboardIcon />, path: '/' },
-    { text: 'Daily Sales', icon: <SaleIcon />, path: '/sales' },
-    { text: 'Quick Entry', icon: <FlashOnIcon />, path: '/quick-entry' },
-    { text: 'Customers', icon: <PeopleIcon />, path: '/customers' },
-    { text: 'Products', icon: <ProductsIcon />, path: '/products' },
-    { text: 'Delivery Companies', icon: <LocalShippingIcon />, path: '/delivery-companies' },
-    { text: 'Expenses', icon: <ReceiptLongIcon />, path: '/expenses' },
-    { text: 'Purchases', icon: <ShoppingCartIcon />, path: '/purchases' }
-  ];
-
-  const drawer = (
-    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      {/* Logo/Brand Section */}
-      <Box sx={{ 
-        p: 3, 
-        display: 'flex', 
-        alignItems: 'center',
-        gap: 2
-      }}>
-        <Avatar 
-          src="https://drive.google.com/uc?export=view&id=1ZcKxYvaosewmTmLBU10sOdseydU0kiyE"
-          sx={{ 
-            width: 48,
-            height: 48,
-            border: '1px solid',
-            borderColor: 'divider'
-          }}
-          variant="rounded"
-        />
-        <Typography variant="h6" sx={{ 
-          color: 'text.primary',
-          fontSize: '1.2rem',
-          fontWeight: 700,
-        }}>
-          Danil Shampoo
-        </Typography>
+  const { mode, toggleColorMode } = useThemeContext();
+  const brand = <Stack direction="row" alignItems="center" spacing={1}>
+    <WaterDrop color="primary" />
+    <Typography fontSize={19} fontWeight={750}>Danil Portal</Typography>
+  </Stack>;
+  return <>
+    {mobile && <Stack direction="row" alignItems="center" spacing={1}
+      sx={{position:'fixed', inset:'0 0 auto', zIndex:1100, bgcolor:'background.paper', height:56, px:1, borderBottom:1, borderColor:'divider'}}>
+      <IconButton aria-label="Open navigation" onClick={() => setOpen(true)}><Menu /></IconButton>
+      {brand}
+    </Stack>}
+    <Drawer variant={mobile ? 'temporary' : 'permanent'} open={!mobile || open} onClose={() => setOpen(false)}
+      sx={{width:mobile ? 0 : 224, flexShrink:0, '& .MuiDrawer-paper':{width:224, p:2}}}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{px:1, minHeight:48}}>
+        {brand}
+        {mobile && <IconButton aria-label="Close navigation" onClick={() => setOpen(false)}><Close /></IconButton>}
+      </Stack>
+      <Box component="nav" aria-label="Main" sx={{flex:1, mb:3}}>
+        {sections.map(([group, links]) => <Box key={group} sx={{mt:3}}>
+          <Typography color="text.secondary" fontSize={12} fontWeight={600} sx={{ml:1.5, mb:1}}>{group}</Typography>
+          {links.map(([label, path, Icon]) =>
+            <ListItemButton key={path} component={Link} to={path} selected={pathname === path}
+              aria-current={pathname === path ? 'page' : undefined} onClick={() => setOpen(false)}
+              sx={{gap:1.25, px:1.5, minHeight:42, fontSize:14, borderRadius:'6px',
+                '&.Mui-selected':{color:'primary.main', fontWeight:650, bgcolor:'action.selected'}}}>
+              <Icon fontSize="small" />{label}
+            </ListItemButton>)}
+        </Box>)}
       </Box>
-      
-      <Divider />
-      
-      {/* Mobile Close Button */}
-      {isMobile && (
-        <Box sx={{ 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: 'flex-end',
-          p: 1
-        }}>
-          <IconButton 
-            onClick={handleDrawerToggle}
-            sx={{ color: 'text.primary' }}
-          >
-            <CloseIcon />
-          </IconButton>
-        </Box>
-      )}
-
-      {/* Menu Items */}
-      <List sx={{ flex: 1, px: 2 }}>
-        {menuItems.map((item) => (
-          <ListItem key={item.text} disablePadding sx={{ mb: 1 }}>
-            <ListItemButton
-              component={Link}
-              to={item.path}
-              onClick={() => isMobile && handleDrawerToggle()}
-              selected={location.pathname === item.path}
-              sx={{
-                borderRadius: 1,
-                py: 1.5,
-                px: 2,
-                '&.Mui-selected': {
-                  bgcolor: 'rgba(156, 39, 176, 0.08)',
-                  '&:hover': {
-                    bgcolor: 'rgba(156, 39, 176, 0.12)',
-                  },
-                },
-                '&:hover': {
-                  bgcolor: 'rgba(156, 39, 176, 0.04)',
-                },
-              }}
-            >
-              <ListItemIcon 
-                sx={{ 
-                  minWidth: 40,
-                  color: location.pathname === item.path ? 'primary.light' : 'inherit'
-                }}
-              >
-                {item.icon}
-              </ListItemIcon>
-              <ListItemText 
-                primary={item.text}
-                primaryTypographyProps={{
-                  fontSize: '0.875rem',
-                  fontWeight: location.pathname === item.path ? 600 : 500,
-                }}
-              />
-            </ListItemButton>
-          </ListItem>
-        ))}
-      </List>
-
-      {/* Theme Toggle and Version Info */}
-      <Box sx={{ p: 2 }}>
-        <Divider sx={{ mb: 2 }} />
-        <Box sx={{ display: 'flex', justifyContent: 'center', mb: 2 }}>
-          <Tooltip title={`Switch to ${mode === 'dark' ? 'light' : 'dark'} mode`}>
-            <IconButton 
-              onClick={toggleColorMode} 
-              sx={{ 
-                color: 'text.primary',
-                bgcolor: 'background.paper',
-                '&:hover': {
-                  bgcolor: 'rgba(156, 39, 176, 0.08)',
-                },
-                transition: 'all 0.2s ease-in-out',
-              }}
-            >
-              {mode === 'dark' ? <LightModeIcon /> : <DarkModeIcon />}
-            </IconButton>
-          </Tooltip>
-        </Box>
-        <Typography variant="caption" sx={{ 
-          display: 'block',
-          textAlign: 'center',
-          color: 'text.secondary'
-        }}>
-          Version 1.0.0
-        </Typography>
-        <Button 
-          color="inherit" 
-          onClick={handleSignOut}
-          sx={{ mt: 2 }}
-        >
-          Sign Out
+      <Stack sx={{borderTop:1, borderColor:'divider', pt:1, '& button':{justifyContent:'start', minHeight:42}}}>
+        <Button color="inherit" onClick={toggleColorMode} startIcon={mode === 'dark' ? <LightModeOutlined/> : <DarkModeOutlined/>}>
+          {mode === 'dark' ? 'Light mode' : 'Dark mode'}
         </Button>
-      </Box>
-    </Box>
-  );
-
-  return (
-    <>
-      <AppBar
-        position="fixed"
-        elevation={0}
-        sx={{
-          width: { sm: `calc(100% - ${drawerWidth}px)` },
-          ml: { sm: `${drawerWidth}px` },
-          bgcolor: 'background.paper',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-        }}
-      >
-        <Toolbar>
-          <IconButton
-            color="inherit"
-            aria-label="open drawer"
-            edge="start"
-            onClick={handleDrawerToggle}
-            sx={{ 
-              mr: 2, 
-              display: { sm: 'none' },
-              color: 'text.primary'
-            }}
-          >
-            <MenuIcon />
-          </IconButton>
-          <Typography 
-            variant="h6" 
-            noWrap 
-            component="div"
-            sx={{ 
-              color: 'text.primary',
-              fontWeight: 600
-            }}
-          >
-            Sales Dashboard
-          </Typography>
-          <Box sx={{ display: { xs: 'none', sm: 'block' }, ml: 'auto' }}>
-            <Button 
-              color="inherit" 
-              onClick={handleSignOut}
-            >
-              Sign Out
-            </Button>
-          </Box>
-        </Toolbar>
-      </AppBar>
-
-      <Box
-        component="nav"
-        sx={{
-          width: { sm: drawerWidth },
-          flexShrink: { sm: 0 },
-        }}
-      >
-        {/* Mobile drawer */}
-        <Drawer
-          variant="temporary"
-          open={mobileOpen}
-          onClose={handleDrawerToggle}
-          ModalProps={{
-            keepMounted: true,
-          }}
-          sx={{
-            display: { xs: 'block', sm: 'none' },
-            '& .MuiDrawer-paper': {
-              width: drawerWidth,
-              boxSizing: 'border-box',
-              bgcolor: 'background.paper',
-            },
-          }}
-        >
-          {drawer}
-        </Drawer>
-
-        {/* Desktop drawer */}
-        <Drawer
-          variant="permanent"
-          sx={{
-            display: { xs: 'none', sm: 'block' },
-            '& .MuiDrawer-paper': {
-              width: drawerWidth,
-              boxSizing: 'border-box',
-              borderRight: 'none',
-              bgcolor: 'background.paper',
-            },
-          }}
-          open
-        >
-          {drawer}
-        </Drawer>
-      </Box>
-
-      {/* Toolbar spacer for mobile */}
-      <Toolbar sx={{ display: { sm: 'none' } }} />
-    </>
-  );
-};
-
-export default Navigation;
+        <Button color="inherit" onClick={() => signOut()} startIcon={<Logout/>}>Sign out</Button>
+      </Stack>
+    </Drawer>
+  </>;
+}

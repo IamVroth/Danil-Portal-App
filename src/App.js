@@ -1,8 +1,8 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, Link } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { ThemeProvider as MuiThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Box, AppBar, Toolbar, Typography, Button } from '@mui/material';
+import { Box } from '@mui/material';
 import Navigation from './components/Navigation';
 import Dashboard from './components/Dashboard';
 import DailySales from './components/DailySales';
@@ -29,7 +29,12 @@ function AppContent() {
     <MuiThemeProvider theme={theme}>
       <CssBaseline />
       <Router>
-        <Box sx={{ display: 'flex', minHeight: '100vh' }}>
+        <Box
+          sx={{
+            display: 'flex',
+            minHeight: '100vh',
+          }}
+        >
           {/* Only show Navigation for authenticated routes */}
           <Routes>
             <Route path="/login" element={<Login />} />
@@ -39,17 +44,19 @@ function AppContent() {
               element={
                 <PrivateRoute>
                   <>
+                    <a className="skip" href="#main">Skip to content</a>
                     <Navigation />
                     <Box
-                      component="main"
+                      component="main" id="main" tabIndex={-1}
                       sx={{
                         flexGrow: 1,
-                        p: 3,
+                        p: { xs: 2, sm: 3 },
                         width: '100%',
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
-                        mt: { xs: 8, sm: 9 },
+                        minWidth: 0,
+                        mt: { xs: '56px', md: 0 },
                       }}
                     >
                       <Routes>

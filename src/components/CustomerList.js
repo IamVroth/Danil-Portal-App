@@ -64,6 +64,7 @@ function CustomerList() {
   const [filterType, setFilterType] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
   useEffect(() => {
     fetchCustomers();
@@ -323,17 +324,24 @@ function CustomerList() {
   }, [filterType]);
 
   return (
-    <Box sx={{ width: '100%', maxWidth: 1200, mx: 'auto' }}>
+    <Box sx={{ width: '100%', maxWidth: 1200, mx: 'auto', px: { xs: 2, sm: 0 } }}>
       <Box sx={{ 
         display: 'flex', 
+        flexDirection: { xs: 'column', sm: 'row' },
         justifyContent: 'space-between', 
-        alignItems: 'center',
-        mb: 4 
+        alignItems: { xs: 'stretch', sm: 'center' },
+        gap: { xs: 2, sm: 0 },
+        mb: 3 
       }}>
-        <Typography variant="h4">
+        <Typography variant={isMobile ? 'h5' : 'h4'}>
           Customers
         </Typography>
-        <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+        <Box sx={{ 
+          display: 'flex', 
+          flexDirection: { xs: 'column', sm: 'row' },
+          gap: 2, 
+          alignItems: { xs: 'stretch', sm: 'center' }
+        }}>
           <TextField
             placeholder="Search customers..."
             value={searchTerm}
@@ -342,7 +350,8 @@ function CustomerList() {
               setPage(0); // Reset to first page when searching
             }}
             size="small"
-            sx={{ minWidth: 200 }}
+            fullWidth={isMobile}
+            sx={{ minWidth: { sm: 200 } }}
             InputProps={{
               startAdornment: (
                 <Box component="span" sx={{ color: 'action.active', mr: 1 }}>
@@ -360,7 +369,7 @@ function CustomerList() {
               )
             }}
           />
-          <FormControl sx={{ minWidth: 120 }}>
+          <FormControl fullWidth={isMobile} sx={{ minWidth: { sm: 120 } }}>
             <InputLabel>Filter Type</InputLabel>
             <Select
               value={filterType}
@@ -376,93 +385,194 @@ function CustomerList() {
         </Box>
       </Box>
       
-      <Paper elevation={3} sx={{ width: '100%', overflow: 'hidden', backgroundColor: 'background.paper', borderRadius: 2 }}>
-        <TableContainer sx={{ maxHeight: 600 }}>
-          <Table stickyHeader>
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Name
-                </TableCell>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Type
-                </TableCell>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Email
-                </TableCell>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Phone
-                </TableCell>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Location
-                </TableCell>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Total Spent
-                </TableCell>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Last Purchase
-                </TableCell>
-                <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
-                  Actions
-                </TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={8} align="center">Loading...</TableCell>
-                </TableRow>
-              ) : (
-                sortedCustomers
-                  .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
-                  .map((customer) => (
-                    <TableRow key={customer.id} hover>
-                      <TableCell>{customer.name}</TableCell>
-                      <TableCell>
-                        <Chip 
-                          label={customer.customer_type === CUSTOMER_TYPES.NEW ? 'New' : 'Old'}
-                          color={customer.customer_type === CUSTOMER_TYPES.NEW ? 'primary' : 'default'}
-                          size="small"
-                        />
-                      </TableCell>
-                      <TableCell>{customer.email}</TableCell>
-                      <TableCell>{customer.phone}</TableCell>
-                      <TableCell>{customer.location}</TableCell>
-                      <TableCell align="right">
+      {/* Mobile Card View */}
+      {isMobile ? (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {loading ? (
+            <Paper sx={{ p: 3, textAlign: 'center' }}>Loading...</Paper>
+          ) : (
+            sortedCustomers
+              .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
+              .map((customer) => (
+                <Paper 
+                  key={customer.id} 
+                  elevation={2} 
+                  sx={{ 
+                    p: 2, 
+                    borderRadius: 2,
+                    backgroundColor: 'background.paper'
+                  }}
+                >
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
+                    <Box>
+                      <Typography variant="subtitle1" fontWeight="bold">
+                        {customer.name}
+                      </Typography>
+                      <Chip 
+                        label={customer.customer_type === CUSTOMER_TYPES.NEW ? 'New' : 'Old'}
+                        color={customer.customer_type === CUSTOMER_TYPES.NEW ? 'primary' : 'default'}
+                        size="small"
+                        sx={{ mt: 0.5 }}
+                      />
+                    </Box>
+                    <Box>
+                      <IconButton onClick={() => handleEdit(customer)} size="small">
+                        <EditIcon />
+                      </IconButton>
+                      <IconButton onClick={() => handleDelete(customer.id)} size="small" color="error">
+                        <DeleteIcon />
+                      </IconButton>
+                    </Box>
+                  </Box>
+                  
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, mt: 1 }}>
+                    {customer.email && (
+                      <Typography variant="body2" color="text.secondary">
+                        📧 {customer.email}
+                      </Typography>
+                    )}
+                    {customer.phone && (
+                      <Typography variant="body2" color="text.secondary">
+                        📞 {customer.phone}
+                      </Typography>
+                    )}
+                    {customer.location && (
+                      <Typography variant="body2" color="text.secondary">
+                        📍 {customer.location}
+                      </Typography>
+                    )}
+                  </Box>
+                  
+                  <Box sx={{ 
+                    display: 'flex', 
+                    justifyContent: 'space-between', 
+                    mt: 2, 
+                    pt: 1.5, 
+                    borderTop: 1, 
+                    borderColor: 'divider' 
+                  }}>
+                    <Box>
+                      <Typography variant="caption" color="text.secondary">Total Spent</Typography>
+                      <Typography variant="body2" fontWeight="bold">
                         ${customer.purchase_history?.total_spent?.toFixed(2) || '0.00'}
-                      </TableCell>
-                      <TableCell>
+                      </Typography>
+                    </Box>
+                    <Box sx={{ textAlign: 'right' }}>
+                      <Typography variant="caption" color="text.secondary">Last Purchase</Typography>
+                      <Typography variant="body2">
                         {customer.purchase_history?.last_purchase_date
                           ? dayjs(customer.purchase_history.last_purchase_date).format('DD/MM/YYYY')
                           : 'Never'}
-                      </TableCell>
-                      <TableCell>
-                        <IconButton onClick={() => handleEdit(customer)} size="small">
-                          <EditIcon />
-                        </IconButton>
-                        <IconButton onClick={() => handleDelete(customer.id)} size="small">
-                          <DeleteIcon />
-                        </IconButton>
-                      </TableCell>
-                    </TableRow>
-                  ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-        <TablePagination
-          rowsPerPageOptions={[10, 25, 50]}
-          component="div"
-          count={sortedCustomers.length}
-          rowsPerPage={rowsPerPage}
-          page={page}
-          onPageChange={(e, newPage) => setPage(newPage)}
-          onRowsPerPageChange={(e) => {
-            setRowsPerPage(parseInt(e.target.value, 10));
-            setPage(0);
-          }}
-        />
-      </Paper>
+                      </Typography>
+                    </Box>
+                  </Box>
+                </Paper>
+              ))
+          )}
+          <TablePagination
+            rowsPerPageOptions={[10, 25, 50]}
+            component="div"
+            count={sortedCustomers.length}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={(e, newPage) => setPage(newPage)}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(parseInt(e.target.value, 10));
+              setPage(0);
+            }}
+            sx={{ mt: 1 }}
+          />
+        </Box>
+      ) : (
+        /* Desktop Table View */
+        <Paper elevation={3} sx={{ width: '100%', overflow: 'hidden', backgroundColor: 'background.paper', borderRadius: 2 }}>
+          <TableContainer sx={{ maxHeight: 600 }}>
+            <Table stickyHeader>
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Name
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Type
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Email
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Phone
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Location
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Total Spent
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Last Purchase
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>
+                    Actions
+                  </TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {loading ? (
+                  <TableRow>
+                    <TableCell colSpan={8} align="center">Loading...</TableCell>
+                  </TableRow>
+                ) : (
+                  sortedCustomers
+                    .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
+                    .map((customer) => (
+                      <TableRow key={customer.id} hover>
+                        <TableCell>{customer.name}</TableCell>
+                        <TableCell>
+                          <Chip 
+                            label={customer.customer_type === CUSTOMER_TYPES.NEW ? 'New' : 'Old'}
+                            color={customer.customer_type === CUSTOMER_TYPES.NEW ? 'primary' : 'default'}
+                            size="small"
+                          />
+                        </TableCell>
+                        <TableCell>{customer.email}</TableCell>
+                        <TableCell>{customer.phone}</TableCell>
+                        <TableCell>{customer.location}</TableCell>
+                        <TableCell align="right">
+                          ${customer.purchase_history?.total_spent?.toFixed(2) || '0.00'}
+                        </TableCell>
+                        <TableCell>
+                          {customer.purchase_history?.last_purchase_date
+                            ? dayjs(customer.purchase_history.last_purchase_date).format('DD/MM/YYYY')
+                            : 'Never'}
+                        </TableCell>
+                        <TableCell>
+                          <IconButton onClick={() => handleEdit(customer)} size="small">
+                            <EditIcon />
+                          </IconButton>
+                          <IconButton onClick={() => handleDelete(customer.id)} size="small">
+                            <DeleteIcon />
+                          </IconButton>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          <TablePagination
+            rowsPerPageOptions={[10, 25, 50]}
+            component="div"
+            count={sortedCustomers.length}
+            rowsPerPage={rowsPerPage}
+            page={page}
+            onPageChange={(e, newPage) => setPage(newPage)}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(parseInt(e.target.value, 10));
+              setPage(0);
+            }}
+          />
+        </Paper>
+      )}
 
       <Box sx={{ mt: 2 }}>
         <Button
@@ -479,6 +589,7 @@ function CustomerList() {
         onClose={() => setOpenNewDialog(false)}
         fullWidth
         maxWidth="sm"
+        fullScreen={isMobile}
       >
         <DialogTitle>Add New Customer</DialogTitle>
         <DialogContent>
@@ -534,6 +645,7 @@ function CustomerList() {
         onClose={() => setOpenEditDialog(false)}
         fullWidth
         maxWidth="sm"
+        fullScreen={isMobile}
       >
         <DialogTitle>Edit Customer</DialogTitle>
         <DialogContent>

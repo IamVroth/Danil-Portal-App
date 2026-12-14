@@ -45,7 +45,7 @@ import dayjs from 'dayjs';
 import supabase from '../supabaseClient';
 
 const QuickSalesEntry = () => {
-  const [activeTab, setActiveTab] = useState(0);
+  const [attempted, setAttempted] = useState(false);
   const [rows, setRows] = useState([createEmptyRow()]);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -53,7 +53,7 @@ const QuickSalesEntry = () => {
   const [loading, setLoading] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const [csvDialogOpen, setCsvDialogOpen] = useState(false);
-  const [csvFile, setCsvFile] = useState(null);
+
   const [csvPreview, setCsvPreview] = useState([]);
   const [csvErrors, setCsvErrors] = useState([]);
   const [quickAddCustomerDialog, setQuickAddCustomerDialog] = useState({
@@ -252,6 +252,7 @@ const QuickSalesEntry = () => {
       });
 
       if (invalidRows.length > 0) {
+        setAttempted(true);
         const errorMsg = `${invalidRows.length} row(s) have errors. Please fix them before saving.`;
         showSnackbar(errorMsg, 'error');
         setLoading(false);
@@ -262,15 +263,6 @@ const QuickSalesEntry = () => {
       const salesData = validRows.map(({ row }) => {
         const quantity = parseFloat(row.quantity);
         const unitPrice = parseFloat(row.unit_price);
-        const subtotal = quantity * unitPrice;
-        
-        let discountAmount = 0;
-        if (row.discount_type === 'percentage') {
-          discountAmount = (subtotal * (parseFloat(row.discount_value) || 0)) / 100;
-        } else if (row.discount_type === 'fixed') {
-          discountAmount = parseFloat(row.discount_value) || 0;
-        }
-
         return {
           date: row.date.format('YYYY-MM-DD'),
           customer_id: row.customer.id,
@@ -302,6 +294,7 @@ const QuickSalesEntry = () => {
       const lastDate = rows[rows.length - 1]?.date || dayjs();
       const newRow = createEmptyRow();
       newRow.date = lastDate;
+      setAttempted(false);
       setRows([newRow]);
       
       // Focus first input
@@ -321,6 +314,8 @@ const QuickSalesEntry = () => {
 
   // Clear all rows
   const clearAllRows = () => {
+    if (!window.confirm('Discard all unsaved rows?')) return;
+    setAttempted(false);
     setRows([createEmptyRow()]);
   };
 
@@ -360,7 +355,7 @@ const QuickSalesEntry = () => {
     const file = event.target.files[0];
     if (!file) return;
 
-    setCsvFile(file);
+
     const reader = new FileReader();
     
     reader.onload = (e) => {
@@ -379,7 +374,7 @@ const QuickSalesEntry = () => {
       return;
     }
 
-    const headers = lines[0].split(',').map(h => h.trim());
+
     const preview = [];
     const errors = [];
 
@@ -547,7 +542,7 @@ const QuickSalesEntry = () => {
 
       showSnackbar(`Successfully imported ${data.length} sale(s)!`, 'success');
       setCsvDialogOpen(false);
-      setCsvFile(null);
+
       setCsvPreview([]);
       setCsvErrors([]);
 
@@ -578,18 +573,19 @@ const QuickSalesEntry = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [rows]);
 
+  const showDelivery = rows.some(row => row.has_delivery);
   return (
     <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <Box sx={{ p: 3, maxWidth: '100%', overflow: 'auto' }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-          <Typography variant="h4">Quick Sales Entry</Typography>
+      <Box sx={{ width:'100%', maxWidth:1800 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems:'center', flexWrap:'wrap', gap:2, mb:3 }}>
+          <Typography variant="h4" component="h1">Quick Entry</Typography>
           <Stack direction="row" spacing={2}>
             <Button
               variant="outlined"
               startIcon={<DownloadIcon />}
               onClick={downloadTemplate}
             >
-              Download Template
+              CSV template
             </Button>
             <Button
               variant="outlined"
@@ -607,11 +603,11 @@ const QuickSalesEntry = () => {
           </Stack>
         </Box>
 
-        <Paper sx={{ p: 2, mb: 2 }}>
-          <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
+        <Paper variant="outlined" sx={{ p: {xs:1.5,sm:2}, mb:2 }}>
+          <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mb: 2 }}>
             <Tooltip title="Add Row (Ctrl+N)">
               <Button
-                variant="contained"
+                variant="outlined"
                 startIcon={<AddIcon />}
                 onClick={addRow}
               >
@@ -621,7 +617,7 @@ const QuickSalesEntry = () => {
             <Tooltip title="Save All (Ctrl+S)">
               <Button
                 variant="contained"
-                color="success"
+                color="primary"
                 startIcon={<SaveIcon />}
                 onClick={saveAllRows}
                 disabled={loading || rows.length === 0}
@@ -630,43 +626,43 @@ const QuickSalesEntry = () => {
               </Button>
             </Tooltip>
             <Button
-              variant="outlined"
-              color="error"
+              variant="text"
+              color="inherit"
               startIcon={<ClearIcon />}
               onClick={clearAllRows}
             >
               Clear All
             </Button>
             <Box sx={{ flexGrow: 1 }} />
-            <Typography variant="h6" sx={{ alignSelf: 'center' }}>
-              Total Rows: {rows.length}
+            <Typography variant="h6" component="div" sx={{ alignSelf: 'center' }}>
+              {rows.length} {rows.length===1?'row':'rows'} · ${rows.reduce((sum,row)=>sum+calculateRowTotal(row),0).toFixed(2)}
             </Typography>
           </Stack>
 
-          <TableContainer sx={{ maxHeight: 600 }}>
-            <Table stickyHeader size="small">
+          <TableContainer className="entry-sheet">
+            <Table stickyHeader size="small" aria-label="Sales entries">
               <TableHead>
                 <TableRow>
                   <TableCell sx={{ minWidth: 50 }}>#</TableCell>
-                  <TableCell sx={{ minWidth: 150 }}>Date</TableCell>
+                  <TableCell sx={{ minWidth: 172 }}>Date</TableCell>
                   <TableCell sx={{ minWidth: 200 }}>Customer *</TableCell>
                   <TableCell sx={{ minWidth: 200 }}>Product *</TableCell>
                   <TableCell sx={{ minWidth: 100 }}>Qty *</TableCell>
                   <TableCell sx={{ minWidth: 120 }}>Price *</TableCell>
                   <TableCell sx={{ minWidth: 120 }}>Discount</TableCell>
-                  <TableCell sx={{ minWidth: 100 }}>Has Delivery</TableCell>
-                  <TableCell sx={{ minWidth: 180 }}>Delivery Details</TableCell>
+                  <TableCell sx={{ minWidth: 100 }}>Delivery</TableCell>
+                  {showDelivery && <TableCell sx={{ minWidth: 200 }}>Delivery details</TableCell>}
                   <TableCell sx={{ minWidth: 120 }}>Total</TableCell>
-                  <TableCell sx={{ minWidth: 150 }}>Actions</TableCell>
+                  <TableCell sx={{ minWidth: 90 }}>Actions</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {rows.map((row, index) => (
                   <TableRow key={row.id} hover>
-                    <TableCell>{index + 1}</TableCell>
+                    <TableCell data-label="Row">{index + 1}</TableCell>
                     
                     {/* Date */}
-                    <TableCell>
+                    <TableCell data-label="Date">
                       <DatePicker
                         value={row.date}
                         onChange={(newValue) => updateRow(index, 'date', newValue)}
@@ -674,6 +670,7 @@ const QuickSalesEntry = () => {
                           textField: {
                             size: 'small',
                             fullWidth: true,
+                            inputProps: { 'aria-label':'Sale date' },
                             inputRef: index === 0 ? firstInputRef : null,
                           }
                         }}
@@ -681,7 +678,7 @@ const QuickSalesEntry = () => {
                     </TableCell>
 
                     {/* Customer */}
-                    <TableCell>
+                    <TableCell data-label="Customer *">
                       <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                         <Autocomplete
                           value={row.customer}
@@ -713,8 +710,8 @@ const QuickSalesEntry = () => {
                             <TextField
                               {...params}
                               size="small"
-                              placeholder="Search customer"
-                              error={!row.customer}
+                              placeholder="Search customer" inputProps={{...params.inputProps,'aria-label':'Search customer'}}
+                              error={attempted && (!row.customer)}
                             />
                           )}
                           isOptionEqualToValue={(option, value) => option.id === value?.id}
@@ -733,7 +730,7 @@ const QuickSalesEntry = () => {
                     </TableCell>
 
                     {/* Product */}
-                    <TableCell>
+                    <TableCell data-label="Product *">
                       <Autocomplete
                         value={row.product}
                         onChange={(e, newValue) => updateRow(index, 'product', newValue)}
@@ -763,8 +760,8 @@ const QuickSalesEntry = () => {
                           <TextField
                             {...params}
                             size="small"
-                            placeholder="Search product"
-                            error={!row.product}
+                            placeholder="Search product" inputProps={{...params.inputProps,'aria-label':'Search product'}}
+                            error={attempted && (!row.product)}
                           />
                         )}
                         isOptionEqualToValue={(option, value) => option.id === value?.id}
@@ -772,27 +769,27 @@ const QuickSalesEntry = () => {
                     </TableCell>
 
                     {/* Quantity */}
-                    <TableCell>
+                    <TableCell data-label="Quantity *">
                       <TextField
                         type="number"
                         size="small"
                         value={row.quantity}
                         onChange={(e) => updateRow(index, 'quantity', e.target.value)}
-                        placeholder="Qty"
-                        error={!row.quantity || parseFloat(row.quantity) <= 0}
+                        placeholder="Qty" inputProps={{'aria-label':'Qty'}}
+                        error={attempted && (!row.quantity || parseFloat(row.quantity) <= 0)}
                         fullWidth
                       />
                     </TableCell>
 
                     {/* Unit Price */}
-                    <TableCell>
+                    <TableCell data-label="Unit price *">
                       <TextField
                         type="number"
                         size="small"
                         value={row.unit_price}
                         onChange={(e) => updateRow(index, 'unit_price', e.target.value)}
-                        placeholder="Price"
-                        error={!row.unit_price || parseFloat(row.unit_price) <= 0}
+                        placeholder="Price" inputProps={{'aria-label':'Price'}}
+                        error={attempted && (!row.unit_price || parseFloat(row.unit_price) <= 0)}
                         InputProps={{
                           startAdornment: <InputAdornment position="start">$</InputAdornment>,
                         }}
@@ -801,11 +798,12 @@ const QuickSalesEntry = () => {
                     </TableCell>
 
                     {/* Discount */}
-                    <TableCell>
+                    <TableCell data-label="Discount">
                       <Stack direction="row" spacing={0.5}>
                         <TextField
                           select
                           size="small"
+                          SelectProps={{displayEmpty:true, inputProps:{'aria-label':'Discount type'}}}
                           value={row.discount_type || ''}
                           onChange={(e) => updateRow(index, 'discount_type', e.target.value || null)}
                           sx={{ width: 60 }}
@@ -818,6 +816,7 @@ const QuickSalesEntry = () => {
                           <TextField
                             type="number"
                             size="small"
+                            inputProps={{'aria-label':'Discount value'}}
                             value={row.discount_value}
                             onChange={(e) => updateRow(index, 'discount_value', e.target.value)}
                             sx={{ width: 60 }}
@@ -827,11 +826,12 @@ const QuickSalesEntry = () => {
                     </TableCell>
 
                     {/* Has Delivery */}
-                    <TableCell>
-                      <FormControlLabel
+                    <TableCell data-label="Delivery">
+                      <FormControlLabel sx={{m:0}}
                         control={
                           <Switch
                             size="small"
+                            inputProps={{'aria-label':'Delivery'}}
                             checked={row.has_delivery}
                             onChange={(e) => updateRow(index, 'has_delivery', e.target.checked)}
                           />
@@ -840,8 +840,7 @@ const QuickSalesEntry = () => {
                       />
                     </TableCell>
 
-                    {/* Delivery Details */}
-                    <TableCell>
+                    {showDelivery && <TableCell data-label="Delivery details" className={row.has_delivery ? "" : "empty-delivery"}>
                       {row.has_delivery && (
                         <Stack direction="column" spacing={1}>
                           <Autocomplete
@@ -866,7 +865,7 @@ const QuickSalesEntry = () => {
                               size="small"
                               value={row.delivery_charge}
                               onChange={(e) => updateRow(index, 'delivery_charge', e.target.value)}
-                              placeholder="Charge"
+                              placeholder="Charge" inputProps={{'aria-label':'Charge'}}
                               InputProps={{
                                 startAdornment: <InputAdornment position="start">$</InputAdornment>,
                               }}
@@ -877,7 +876,7 @@ const QuickSalesEntry = () => {
                               size="small"
                               value={row.delivery_cost}
                               onChange={(e) => updateRow(index, 'delivery_cost', e.target.value)}
-                              placeholder="Cost"
+                              placeholder="Cost" inputProps={{'aria-label':'Cost'}}
                               InputProps={{
                                 startAdornment: <InputAdornment position="start">$</InputAdornment>,
                               }}
@@ -886,17 +885,17 @@ const QuickSalesEntry = () => {
                           </Stack>
                         </Stack>
                       )}
-                    </TableCell>
+                    </TableCell>}
 
                     {/* Total */}
-                    <TableCell>
+                    <TableCell data-label="Total">
                       <Typography variant="body2" fontWeight="bold">
                         ${calculateRowTotal(row).toFixed(2)}
                       </Typography>
                     </TableCell>
 
                     {/* Actions */}
-                    <TableCell>
+                    <TableCell data-label="Actions">
                       <Stack direction="row" spacing={0.5}>
                         <Tooltip title="Duplicate">
                           <IconButton
@@ -924,11 +923,7 @@ const QuickSalesEntry = () => {
             </Table>
           </TableContainer>
 
-          <Box sx={{ mt: 2, p: 2, bgcolor: 'background.default', borderRadius: 1 }}>
-            <Typography variant="body2" color="text.secondary">
-              <strong>Keyboard Shortcuts:</strong> Ctrl+S (Save All) | Ctrl+N (Add Row) | Tab (Navigate)
-            </Typography>
-          </Box>
+
         </Paper>
 
         {/* Quick Add Customer Dialog */}

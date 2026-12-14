@@ -1,3 +1,4 @@
+import SearchIcon from '@mui/icons-material/Search';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Paper,
@@ -1042,7 +1043,7 @@ function DailySales() {
   }
 
   return (
-    <Box sx={{ p: 3 }}>
+    <Box sx={{ width:"100%", maxWidth:1600, minWidth:0 }}>
       {isMobile ? (
         // Mobile View
         <Box sx={{ 
@@ -1056,88 +1057,13 @@ function DailySales() {
           backgroundColor: 'background.default',
           pt: '64px' // Height of the app bar
         }}>
-          {/* Title */}
-          <Typography 
-            variant="h4" 
-            sx={{ 
-              mt: '16px',
-              mb: '3vw', 
-              textAlign: 'center',
-              fontSize: 'calc(20px + 1vw)',
-              fontWeight: 'bold'
-            }}
-          >
-            Daily Sales
-          </Typography>
-
-          {/* Action Buttons Container */}
-          <Box sx={{ 
-            display: 'flex', 
-            gap: '2vw', 
-            justifyContent: 'center',
-            width: '100%',
-            mb: '3vw'
-          }}>
-            <IconButton
-              sx={{
-                width: '11vw',
-                height: '11vw',
-                maxWidth: '50px',
-                maxHeight: '50px',
-                minWidth: '40px',
-                minHeight: '40px',
-                borderRadius: '2vw',
-                backgroundColor: 'primary.main',
-                color: 'white',
-                '&:hover': {
-                  backgroundColor: 'primary.dark',
-                },
-              }}
-              onClick={() => setOpenNewDialog(true)}
-            >
-              <AddIcon sx={{ fontSize: 'calc(18px + 0.5vw)' }} />
-            </IconButton>
-            <IconButton
-              sx={{
-                width: '11vw',
-                height: '11vw',
-                maxWidth: '50px',
-                maxHeight: '50px',
-                minWidth: '40px',
-                minHeight: '40px',
-                borderRadius: '2vw',
-                backgroundColor: 'secondary.main',
-                color: 'white',
-                '&:hover': {
-                  backgroundColor: 'secondary.dark',
-                },
-              }}
-              onClick={handleOpenCustomerDialog}
-            >
-              <PersonAddIcon sx={{ fontSize: 'calc(18px + 0.5vw)' }} />
-            </IconButton>
-            <IconButton
-              sx={{
-                width: '11vw',
-                height: '11vw',
-                maxWidth: '50px',
-                maxHeight: '50px',
-                minWidth: '40px',
-                minHeight: '40px',
-                borderRadius: '2vw',
-                backgroundColor: 'info.main',
-                color: 'white',
-                '&:hover': {
-                  backgroundColor: 'info.dark',
-                },
-              }}
-              onClick={handleOpenProductDialog}
-            >
-              <AddBusinessIcon sx={{ fontSize: 'calc(18px + 0.5vw)' }} />
-            </IconButton>
+          <Box sx={{px:2.5,py:2,display:'flex',alignItems:'center',gap:1}}>
+            <Typography variant="h4" component="h1" sx={{flex:1}}>Daily Sales</Typography>
+            <IconButton aria-label="Add customer" onClick={handleOpenCustomerDialog}><PersonAddIcon/></IconButton>
+            <IconButton aria-label="Add product" onClick={handleOpenProductDialog}><AddBusinessIcon/></IconButton>
+            <IconButton aria-label="Add sale" color="primary" onClick={() => setOpenNewDialog(true)}><AddIcon/></IconButton>
           </Box>
 
-          {/* Filters Container */}
           <Box sx={{ 
             px: '20px',
             width: '100%',
@@ -1229,48 +1155,18 @@ function DailySales() {
       ) : (
         // Desktop View
         <Box>
-          <Grid container spacing={2} direction="row">
-            <Grid item xs={12} md={4}>
-              <Button
-                variant="contained"
-                color="primary"
-                fullWidth
-                startIcon={<AddIcon />}
-                onClick={() => setOpenNewDialog(true)}
-              >
-                Add New Sale
-              </Button>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Button
-                variant="contained"
-                color="secondary"
-                fullWidth
-                startIcon={<PersonAddIcon />}
-                onClick={handleOpenCustomerDialog}
-              >
-                Add New Customer
-              </Button>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Button
-                variant="contained"
-                color="info"
-                fullWidth
-                startIcon={<AddBusinessIcon />}
-                onClick={handleOpenProductDialog}
-              >
-                Add New Product
-              </Button>
-            </Grid>
-          </Grid>
+          <Box sx={{display:'flex',gap:1,alignItems:'center',mb:3,flexWrap:'wrap'}}>
+            <Typography variant="h4" component="h1" sx={{mr:'auto'}}>Daily Sales</Typography>
+            <Button startIcon={<PersonAddIcon/>} color="inherit" onClick={handleOpenCustomerDialog}>Add customer</Button>
+            <Button startIcon={<AddBusinessIcon/>} color="inherit" onClick={handleOpenProductDialog}>Add product</Button>
+            <Button variant="contained" startIcon={<AddIcon/>} onClick={()=>setOpenNewDialog(true)}>New sale</Button>
+          </Box>
 
-          {/* Filter section */}
           <Paper sx={{ p: 2, mb: 3 }}>
             <Grid container spacing={2} alignItems="center">
               <Grid item xs={12} md={12} lg={3}>
                 <TextField
-                  placeholder="Search sales..."
+                  placeholder="Search sales" inputProps={{'aria-label':'Search sales'}}
                   value={searchTerm}
                   onChange={(e) => {
                     setSearchTerm(e.target.value);
@@ -1281,13 +1177,13 @@ function DailySales() {
                   InputProps={{
                     startAdornment: (
                       <Box component="span" sx={{ color: 'action.active', mr: 1 }}>
-                        🔍
+                        <SearchIcon fontSize="small"/>
                       </Box>
                     ),
                     endAdornment: searchTerm && (
                       <IconButton 
                         size="small" 
-                        onClick={() => setSearchTerm('')}
+                        aria-label="Clear search" onClick={() => setSearchTerm('')}
                         sx={{ visibility: searchTerm ? 'visible' : 'hidden' }}
                       >
                         <CancelIcon fontSize="small" />
@@ -1308,7 +1204,7 @@ function DailySales() {
                       }));
                       setQuickDateFilter('custom');
                     }}
-                    renderInput={(params) => <TextField {...params} fullWidth size="small" />}
+                    slotProps={{textField:{fullWidth:true,size:"small"}}}
                   />
                 </LocalizationProvider>
               </Grid>
@@ -1324,7 +1220,7 @@ function DailySales() {
                       }));
                       setQuickDateFilter('custom');
                     }}
-                    renderInput={(params) => <TextField {...params} fullWidth size="small" />}
+                    slotProps={{textField:{fullWidth:true,size:"small"}}}
                   />
                 </LocalizationProvider>
               </Grid>
@@ -1389,15 +1285,15 @@ function DailySales() {
           )}
 
           {/* Desktop View Table */}
-          <TableContainer component={Paper} sx={{ mt: 3 }}>
-            <Table>
+          <TableContainer component={Paper} variant="outlined" sx={{mt:2,maxHeight:'65vh'}}>
+            <Table stickyHeader aria-label="Daily sales">
               <TableHead>
                 <TableRow>
                   <TableCell padding="checkbox">
                     <Checkbox
                       indeterminate={selectedRows.length > 0 && selectedRows.length < sortedSales.length}
                       checked={sortedSales.length > 0 && selectedRows.length === sortedSales.length}
-                      onChange={handleSelectAll}
+                      inputProps={{'aria-label':'Select all sales'}} onChange={handleSelectAll}
                     />
                   </TableCell>
                   <TableCell>Date</TableCell>
@@ -1412,7 +1308,11 @@ function DailySales() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {(loading ? Array(5).fill({}) : sortedSales).map((sale, index) => (
+                {loading || !sortedSales.length ? (
+                  <TableRow><TableCell colSpan={10} align="center" sx={{py:5}}>
+                    {loading ? 'Loading sales...' : 'No sales match these filters'}
+                  </TableCell></TableRow>
+                ) : sortedSales.map((sale, index) => (
                   <TableRow
                     key={sale.id || index}
                     sx={{ '&:last-child td, &:last-child th': { border: 0 } }}
@@ -1422,7 +1322,7 @@ function DailySales() {
                       {!loading && (
                         <Checkbox
                           checked={selectedRows.includes(sale.id)}
-                          onChange={() => handleSelectRow(sale.id)}
+                          inputProps={{'aria-label':'Select sale'}} onChange={() => handleSelectRow(sale.id)}
                         />
                       )}
                     </TableCell>
@@ -1440,7 +1340,7 @@ function DailySales() {
                       <Box sx={{ display: 'flex', gap: 1 }}>
                         <IconButton
                           size="small"
-                          onClick={() => handleEdit(sale)}
+                          aria-label="Edit sale" onClick={() => handleEdit(sale)}
                           disabled={loading}
                         >
                           <EditIcon fontSize="small" />
@@ -1448,7 +1348,7 @@ function DailySales() {
                         {sale.has_delivery && (
                           <IconButton
                             size="small"
-                            onClick={() => openStatusUpdateDialog(sale)}
+                            aria-label="Update delivery" onClick={() => openStatusUpdateDialog(sale)}
                             disabled={loading}
                           >
                             <LocalShippingIcon fontSize="small" />

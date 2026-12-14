@@ -19,7 +19,9 @@ import {
   Typography,
   MenuItem,
   useTheme,
-  Tooltip
+  useMediaQuery,
+  Tooltip,
+  Chip
 } from '@mui/material';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
@@ -54,6 +56,7 @@ const initialExpense = {
 
 function Expenses() {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [expenses, setExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -164,68 +167,132 @@ function Expenses() {
   };
 
   return (
-    <Box sx={{ p: 3 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 3 }}>
-        <Typography variant="h4">
+    <Box sx={{ p: { xs: 2, sm: 3 } }}>
+      <Box sx={{ 
+        display: 'flex', 
+        flexDirection: { xs: 'column', sm: 'row' },
+        justifyContent: 'space-between', 
+        alignItems: { xs: 'stretch', sm: 'center' },
+        gap: 2,
+        mb: 3 
+      }}>
+        <Typography variant={isMobile ? 'h5' : 'h4'}>
           Expenses
         </Typography>
         <Button
           variant="contained"
           startIcon={<AddIcon />}
           onClick={() => handleOpenDialog('add')}
+          fullWidth={isMobile}
         >
           Add Expense
         </Button>
       </Box>
 
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Date</TableCell>
-              <TableCell>Category</TableCell>
-              <TableCell>Description</TableCell>
-              <TableCell>Amount</TableCell>
-              <TableCell>Payment Method</TableCell>
-              <TableCell>Notes</TableCell>
-              <TableCell>Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {expenses.map((expense) => (
-              <TableRow key={expense.id}>
-                <TableCell>{dayjs(expense.date).format('DD MMM YYYY')}</TableCell>
-                <TableCell>{expense.category}</TableCell>
-                <TableCell>{expense.description}</TableCell>
-                <TableCell>${expense.amount.toFixed(2)}</TableCell>
-                <TableCell>{expense.payment_method}</TableCell>
-                <TableCell>{expense.notes}</TableCell>
-                <TableCell>
-                  <Tooltip title="Edit">
-                    <IconButton
-                      size="small"
-                      onClick={() => handleOpenDialog('edit', expense)}
-                    >
-                      <EditIcon />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="Delete">
-                    <IconButton
-                      size="small"
-                      onClick={() => handleOpenDeleteDialog(expense)}
-                    >
-                      <DeleteIcon />
-                    </IconButton>
-                  </Tooltip>
-                </TableCell>
+      {/* Mobile Card View */}
+      {isMobile ? (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {expenses.map((expense) => (
+            <Paper 
+              key={expense.id} 
+              elevation={2} 
+              sx={{ p: 2, borderRadius: 2 }}
+            >
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
+                <Box>
+                  <Typography variant="subtitle1" fontWeight="bold">
+                    {expense.category}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {dayjs(expense.date).format('DD MMM YYYY')}
+                  </Typography>
+                </Box>
+                <Box>
+                  <IconButton size="small" onClick={() => handleOpenDialog('edit', expense)}>
+                    <EditIcon />
+                  </IconButton>
+                  <IconButton size="small" color="error" onClick={() => handleOpenDeleteDialog(expense)}>
+                    <DeleteIcon />
+                  </IconButton>
+                </Box>
+              </Box>
+              
+              {expense.description && (
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                  {expense.description}
+                </Typography>
+              )}
+              
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
+                <Box>
+                  {expense.payment_method && (
+                    <Chip label={expense.payment_method} size="small" variant="outlined" />
+                  )}
+                </Box>
+                <Typography variant="h6" color="primary" fontWeight="bold">
+                  ${expense.amount.toFixed(2)}
+                </Typography>
+              </Box>
+              
+              {expense.notes && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                  📝 {expense.notes}
+                </Typography>
+              )}
+            </Paper>
+          ))}
+        </Box>
+      ) : (
+        /* Desktop Table View */
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Date</TableCell>
+                <TableCell>Category</TableCell>
+                <TableCell>Description</TableCell>
+                <TableCell>Amount</TableCell>
+                <TableCell>Payment Method</TableCell>
+                <TableCell>Notes</TableCell>
+                <TableCell>Actions</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {expenses.map((expense) => (
+                <TableRow key={expense.id}>
+                  <TableCell>{dayjs(expense.date).format('DD MMM YYYY')}</TableCell>
+                  <TableCell>{expense.category}</TableCell>
+                  <TableCell>{expense.description}</TableCell>
+                  <TableCell>${expense.amount.toFixed(2)}</TableCell>
+                  <TableCell>{expense.payment_method}</TableCell>
+                  <TableCell>{expense.notes}</TableCell>
+                  <TableCell>
+                    <Tooltip title="Edit">
+                      <IconButton
+                        size="small"
+                        onClick={() => handleOpenDialog('edit', expense)}
+                      >
+                        <EditIcon />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Delete">
+                      <IconButton
+                        size="small"
+                        onClick={() => handleOpenDeleteDialog(expense)}
+                      >
+                        <DeleteIcon />
+                      </IconButton>
+                    </Tooltip>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
       {/* Add/Edit Dialog */}
-      <Dialog open={dialogOpen} onClose={handleCloseDialog} maxWidth="sm" fullWidth>
+      <Dialog open={dialogOpen} onClose={handleCloseDialog} maxWidth="sm" fullWidth fullScreen={isMobile}>
         <DialogTitle>
           {dialogMode === 'add' ? 'Add New Expense' : 'Edit Expense'}
         </DialogTitle>

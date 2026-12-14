@@ -20,7 +20,9 @@ import {
   Select,
   MenuItem,
   Box,
-  Chip
+  Chip,
+  useTheme,
+  useMediaQuery
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
@@ -34,6 +36,8 @@ const initialCompanyData = {
 };
 
 function DeliveryCompanies() {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [companies, setCompanies] = useState([]);
   const [openDialog, setOpenDialog] = useState(false);
   const [dialogMode, setDialogMode] = useState('add'); // 'add' or 'edit'
@@ -166,70 +170,122 @@ function DeliveryCompanies() {
   };
 
   return (
-    <Box sx={{ width: '100%', maxWidth: 1200, mx: 'auto', p: 3 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-        <Typography variant="h4">
+    <Box sx={{ width: '100%', maxWidth: 1200, mx: 'auto', p: { xs: 2, sm: 3 } }}>
+      <Box sx={{ 
+        display: 'flex', 
+        flexDirection: { xs: 'column', sm: 'row' },
+        justifyContent: 'space-between', 
+        alignItems: { xs: 'stretch', sm: 'center' },
+        gap: 2,
+        mb: 3 
+      }}>
+        <Typography variant={isMobile ? 'h5' : 'h4'}>
           Delivery Companies
         </Typography>
         <Button
           variant="contained"
           startIcon={<AddIcon />}
           onClick={() => handleOpenDialog('add')}
+          fullWidth={isMobile}
         >
           Add Company
         </Button>
       </Box>
 
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Name</TableCell>
-              <TableCell>Code</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Usage</TableCell>
-              <TableCell align="right">Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {companies.map((company) => (
-              <TableRow key={company.id}>
-                <TableCell>{company.name}</TableCell>
-                <TableCell>{company.code}</TableCell>
-                <TableCell>
-                  <Chip
-                    label={company.status}
-                    color={company.status === 'active' ? 'success' : 'default'}
-                    size="small"
-                  />
-                </TableCell>
-                <TableCell>
-                  <UsageCount companyId={company.id} />
-                </TableCell>
-                <TableCell align="right">
-                  <IconButton
-                    onClick={() => handleOpenDialog('edit', company)}
-                    size="small"
-                    title="Edit"
-                  >
+      {/* Mobile Card View */}
+      {isMobile ? (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {companies.map((company) => (
+            <Paper 
+              key={company.id} 
+              elevation={2} 
+              sx={{ p: 2, borderRadius: 2 }}
+            >
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
+                <Box>
+                  <Typography variant="subtitle1" fontWeight="bold">
+                    {company.name}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Code: {company.code}
+                  </Typography>
+                </Box>
+                <Box>
+                  <IconButton size="small" onClick={() => handleOpenDialog('edit', company)}>
                     <EditIcon />
                   </IconButton>
-                  <IconButton
-                    onClick={() => handleDelete(company)}
-                    size="small"
-                    color="error"
-                    title={company.status === 'active' ? 'Delete/Deactivate' : 'Delete'}
-                  >
+                  <IconButton size="small" color="error" onClick={() => handleDelete(company)}>
                     <DeleteIcon />
                   </IconButton>
-                </TableCell>
+                </Box>
+              </Box>
+              
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
+                <Chip
+                  label={company.status}
+                  color={company.status === 'active' ? 'success' : 'default'}
+                  size="small"
+                />
+                <Typography variant="body2" color="text.secondary">
+                  <UsageCount companyId={company.id} />
+                </Typography>
+              </Box>
+            </Paper>
+          ))}
+        </Box>
+      ) : (
+        /* Desktop Table View */
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Name</TableCell>
+                <TableCell>Code</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Usage</TableCell>
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {companies.map((company) => (
+                <TableRow key={company.id}>
+                  <TableCell>{company.name}</TableCell>
+                  <TableCell>{company.code}</TableCell>
+                  <TableCell>
+                    <Chip
+                      label={company.status}
+                      color={company.status === 'active' ? 'success' : 'default'}
+                      size="small"
+                    />
+                  </TableCell>
+                  <TableCell>
+                    <UsageCount companyId={company.id} />
+                  </TableCell>
+                  <TableCell align="right">
+                    <IconButton
+                      onClick={() => handleOpenDialog('edit', company)}
+                      size="small"
+                      title="Edit"
+                    >
+                      <EditIcon />
+                    </IconButton>
+                    <IconButton
+                      onClick={() => handleDelete(company)}
+                      size="small"
+                      color="error"
+                      title={company.status === 'active' ? 'Delete/Deactivate' : 'Delete'}
+                    >
+                      <DeleteIcon />
+                    </IconButton>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
-      <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="sm" fullWidth>
+      <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="sm" fullWidth fullScreen={isMobile}>
         <form onSubmit={handleSubmit}>
           <DialogTitle>
             {dialogMode === 'add' ? 'Add New Delivery Company' : 'Edit Delivery Company'}

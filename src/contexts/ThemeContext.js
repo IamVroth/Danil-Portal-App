@@ -21,63 +21,26 @@ export const CustomThemeProvider = ({ children }) => {
   const theme = useMemo(
     () =>
       createTheme({
+        shape: { borderRadius: 6 },
+        typography: {
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          h4: {fontSize: 26, fontWeight: 700},
+          h6: {fontSize: 17, fontWeight: 600},
+          button: {textTransform: 'none', fontWeight: 600, letterSpacing: 0},
+        },
         palette: {
           mode,
-          ...(mode === 'light'
-            ? {
-                // Light mode
-                primary: {
-                  main: '#9c27b0',
-                  light: '#ba68c8',
-                  dark: '#7b1fa2',
-                },
-                secondary: {
-                  main: '#ce93d8',
-                },
-                background: {
-                  default: '#f5f5f9',
-                  paper: '#ffffff',
-                },
-                text: {
-                  primary: '#1a1a2e',
-                },
-              }
-            : {
-                // Dark mode
-                primary: {
-                  main: '#9c27b0',
-                  light: '#ba68c8',
-                  dark: '#7b1fa2',
-                },
-                secondary: {
-                  main: '#ce93d8',
-                },
-                background: {
-                  default: '#1a1a2e',
-                  paper: '#232342',
-                },
-                text: {
-                  primary: '#ffffff',
-                },
-              }),
+          primary: {main: mode === 'dark' ? '#5de2cf' : '#006e64'},
+          secondary: {main: mode === 'dark' ? '#bca6ff' : '#684bb0'},
+          background: mode === 'dark' ? {default:'#101015', paper:'#1b1b24'} : {default:'#f5f6f8', paper:'#fff'},
+          divider: mode === 'dark' ? '#343440' : '#dfe3e7',
         },
         components: {
-          MuiTableRow: {
-            styleOverrides: {
-              root: {
-                '&:nth-of-type(odd)': {
-                  backgroundColor: mode === 'dark' 
-                    ? 'rgba(156, 39, 176, 0.05)'
-                    : 'rgba(156, 39, 176, 0.02)',
-                },
-                '&:hover': {
-                  backgroundColor: mode === 'dark'
-                    ? 'rgba(156, 39, 176, 0.1) !important'
-                    : 'rgba(156, 39, 176, 0.04) !important',
-                },
-              },
-            },
-          },
+          MuiButton: {defaultProps:{disableElevation:true}},
+          MuiTableCell: {styleOverrides:{
+            head: {fontWeight:600, backgroundColor:mode === 'dark' ? '#252530' : '#eff2f5'},
+            root: {borderColor:mode === 'dark' ? '#343440' : '#dfe3e7'},
+          }},
           MuiPaper: {
             styleOverrides: {
               root: {

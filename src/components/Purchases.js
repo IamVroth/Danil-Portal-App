@@ -19,6 +19,7 @@ import {
   Typography,
   MenuItem,
   useTheme,
+  useMediaQuery,
   Tooltip,
   Chip
 } from '@mui/material';
@@ -60,6 +61,7 @@ const initialPurchase = {
 
 function Purchases() {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [purchases, setPurchases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -197,78 +199,149 @@ function Purchases() {
   };
 
   return (
-    <Box sx={{ p: 3 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 3 }}>
-        <Typography variant="h4">
+    <Box sx={{ p: { xs: 2, sm: 3 } }}>
+      <Box sx={{ 
+        display: 'flex', 
+        flexDirection: { xs: 'column', sm: 'row' },
+        justifyContent: 'space-between', 
+        alignItems: { xs: 'stretch', sm: 'center' },
+        gap: 2,
+        mb: 3 
+      }}>
+        <Typography variant={isMobile ? 'h5' : 'h4'}>
           Purchases
         </Typography>
         <Button
           variant="contained"
           startIcon={<AddIcon />}
           onClick={() => handleOpenDialog('add')}
+          fullWidth={isMobile}
         >
           Add Purchase
         </Button>
       </Box>
 
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Date</TableCell>
-              <TableCell>Supplier</TableCell>
-              <TableCell>Product</TableCell>
-              <TableCell>Quantity</TableCell>
-              <TableCell>Unit Price</TableCell>
-              <TableCell>Total Amount</TableCell>
-              <TableCell>Payment Status</TableCell>
-              <TableCell>Payment Method</TableCell>
-              <TableCell>Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {purchases.map((purchase) => (
-              <TableRow key={purchase.id}>
-                <TableCell>{dayjs(purchase.date).format('DD MMM YYYY')}</TableCell>
-                <TableCell>{purchase.supplier}</TableCell>
-                <TableCell>{purchase.product_name}</TableCell>
-                <TableCell>{purchase.quantity}</TableCell>
-                <TableCell>${purchase.unit_price.toFixed(2)}</TableCell>
-                <TableCell>${purchase.total_amount.toFixed(2)}</TableCell>
-                <TableCell>
+      {/* Mobile Card View */}
+      {isMobile ? (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {purchases.map((purchase) => (
+            <Paper 
+              key={purchase.id} 
+              elevation={2} 
+              sx={{ p: 2, borderRadius: 2 }}
+            >
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
+                <Box>
+                  <Typography variant="subtitle1" fontWeight="bold">
+                    {purchase.product_name}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {purchase.supplier}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {dayjs(purchase.date).format('DD MMM YYYY')}
+                  </Typography>
+                </Box>
+                <Box>
+                  <IconButton size="small" onClick={() => handleOpenDialog('edit', purchase)}>
+                    <EditIcon />
+                  </IconButton>
+                  <IconButton size="small" color="error" onClick={() => handleOpenDeleteDialog(purchase)}>
+                    <DeleteIcon />
+                  </IconButton>
+                </Box>
+              </Box>
+              
+              <Box sx={{ display: 'flex', gap: 2, mb: 1.5 }}>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Qty</Typography>
+                  <Typography variant="body2">{purchase.quantity}</Typography>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Unit Price</Typography>
+                  <Typography variant="body2">${purchase.unit_price.toFixed(2)}</Typography>
+                </Box>
+              </Box>
+              
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
+                <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                   <Chip
                     label={purchase.payment_status}
                     color={getStatusColor(purchase.payment_status)}
                     size="small"
                   />
-                </TableCell>
-                <TableCell>{purchase.payment_method}</TableCell>
-                <TableCell>
-                  <Tooltip title="Edit">
-                    <IconButton
-                      size="small"
-                      onClick={() => handleOpenDialog('edit', purchase)}
-                    >
-                      <EditIcon />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="Delete">
-                    <IconButton
-                      size="small"
-                      onClick={() => handleOpenDeleteDialog(purchase)}
-                    >
-                      <DeleteIcon />
-                    </IconButton>
-                  </Tooltip>
-                </TableCell>
+                  {purchase.payment_method && (
+                    <Chip label={purchase.payment_method} size="small" variant="outlined" />
+                  )}
+                </Box>
+                <Typography variant="h6" color="primary" fontWeight="bold">
+                  ${purchase.total_amount.toFixed(2)}
+                </Typography>
+              </Box>
+            </Paper>
+          ))}
+        </Box>
+      ) : (
+        /* Desktop Table View */
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Date</TableCell>
+                <TableCell>Supplier</TableCell>
+                <TableCell>Product</TableCell>
+                <TableCell>Quantity</TableCell>
+                <TableCell>Unit Price</TableCell>
+                <TableCell>Total Amount</TableCell>
+                <TableCell>Payment Status</TableCell>
+                <TableCell>Payment Method</TableCell>
+                <TableCell>Actions</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {purchases.map((purchase) => (
+                <TableRow key={purchase.id}>
+                  <TableCell>{dayjs(purchase.date).format('DD MMM YYYY')}</TableCell>
+                  <TableCell>{purchase.supplier}</TableCell>
+                  <TableCell>{purchase.product_name}</TableCell>
+                  <TableCell>{purchase.quantity}</TableCell>
+                  <TableCell>${purchase.unit_price.toFixed(2)}</TableCell>
+                  <TableCell>${purchase.total_amount.toFixed(2)}</TableCell>
+                  <TableCell>
+                    <Chip
+                      label={purchase.payment_status}
+                      color={getStatusColor(purchase.payment_status)}
+                      size="small"
+                    />
+                  </TableCell>
+                  <TableCell>{purchase.payment_method}</TableCell>
+                  <TableCell>
+                    <Tooltip title="Edit">
+                      <IconButton
+                        size="small"
+                        onClick={() => handleOpenDialog('edit', purchase)}
+                      >
+                        <EditIcon />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Delete">
+                      <IconButton
+                        size="small"
+                        onClick={() => handleOpenDeleteDialog(purchase)}
+                      >
+                        <DeleteIcon />
+                      </IconButton>
+                    </Tooltip>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
       {/* Add/Edit Dialog */}
-      <Dialog open={dialogOpen} onClose={handleCloseDialog} maxWidth="sm" fullWidth>
+      <Dialog open={dialogOpen} onClose={handleCloseDialog} maxWidth="sm" fullWidth fullScreen={isMobile}>
         <DialogTitle>
           {dialogMode === 'add' ? 'Add New Purchase' : 'Edit Purchase'}
         </DialogTitle>
