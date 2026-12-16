@@ -364,7 +364,7 @@ function DailySales() {
         delivery_updated_at: formData.has_delivery ? now : null,
         discount_type: formData.discount_type || null,
         discount_value: formData.discount_type ? Number(formData.discount_value) : 0,
-        payment_status: 'paid'
+        payment_status: formData.payment_status || 'paid'
       };
 
       let result;

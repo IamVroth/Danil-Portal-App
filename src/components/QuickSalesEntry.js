@@ -43,6 +43,9 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import dayjs from 'dayjs';
 import supabase from '../supabaseClient';
+import { DANIL_OFFERS, money, offerLineNotes, quoteOffer, resolveOfferProduct } from '../constants/danilOffers';
+import { readSalesCsv, template, totals } from '../constants/salesCsv';
+import { orderRef, planCsvImport } from '../constants/historicalImport';
 
 const QuickSalesEntry = () => {
   const [attempted, setAttempted] = useState(false);
@@ -50,12 +53,17 @@ const QuickSalesEntry = () => {
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
   const [deliveryCompanies, setDeliveryCompanies] = useState([]);
+  const [offerCode, setOfferCode] = useState('');
+  const [offerDelivery, setOfferDelivery] = useState('');
   const [loading, setLoading] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const [csvDialogOpen, setCsvDialogOpen] = useState(false);
 
   const [csvPreview, setCsvPreview] = useState([]);
   const [csvErrors, setCsvErrors] = useState([]);
+  const [csvPlan, setCsvPlan] = useState(null);
+  const [csvChecking, setCsvChecking] = useState(false);
+  const [allowNewCustomers, setAllowNewCustomers] = useState(false);
   const [quickAddCustomerDialog, setQuickAddCustomerDialog] = useState({
     open: false,
     name: '',
@@ -95,8 +103,7 @@ const QuickSalesEntry = () => {
     fetchDeliveryCompanies();
   }, []);
 
-  const fetchCustomers = async () => {
-    try {
+  const loadCustomerRecords = async () => {
       // Fetch all customers with pagination to avoid 1000 row limit
       let allCustomers = [];
       let page = 0;
@@ -108,6 +115,7 @@ const QuickSalesEntry = () => {
           .from('customers')
           .select('*')
           .order('name')
+          .order('id')
           .range(page * pageSize, (page + 1) * pageSize - 1);
         
         if (error) throw error;
@@ -121,7 +129,12 @@ const QuickSalesEntry = () => {
         }
       }
       
-      setCustomers(allCustomers);
+      return allCustomers;
+  };
+
+  const fetchCustomers = async () => {
+    try {
+      setCustomers(await loadCustomerRecords());
     } catch (error) {
       console.error('Error fetching customers:', error);
       showSnackbar('Error loading customers', 'error');
@@ -178,6 +191,13 @@ const QuickSalesEntry = () => {
 
   // Delete row
   const deleteRow = (index) => {
+    const groupId = rows[index].offerLine?.groupId;
+    if (groupId) {
+      if (!window.confirm('Remove every line of this unsaved offer?')) return;
+      const remaining = rows.filter(row => row.offerLine?.groupId !== groupId);
+      setRows(remaining.length ? remaining : [{ ...createEmptyRow(), date: rows[index].date }]);
+      return;
+    }
     if (rows.length === 1) {
       setRows([createEmptyRow()]);
     } else {
@@ -196,7 +216,12 @@ const QuickSalesEntry = () => {
   // Update row field
   const updateRow = (index, field, value) => {
     const newRows = [...rows];
-    newRows[index][field] = value;
+    const groupId = rows[index].offerLine?.groupId;
+    if (groupId && ['date', 'customer'].includes(field)) {
+      setRows(rows.map(row => row.offerLine?.groupId === groupId ? { ...row, [field]: value } : row));
+      return;
+    }
+    newRows[index] = { ...newRows[index], [field]: value };
 
     // Auto-fill unit price when product is selected
     if (field === 'product' && value) {
@@ -204,6 +229,60 @@ const QuickSalesEntry = () => {
     }
 
     setRows(newRows);
+  };
+
+  const selectedOffer = DANIL_OFFERS.find(offer => offer.code === offerCode);
+  const offerQuote = selectedOffer ? quoteOffer(selectedOffer, offerDelivery) : null;
+  const offerProducts = selectedOffer?.items.map(item => resolveOfferProduct(products, item.sku)) || [];
+  const offerProductsReady = offerProducts.length > 0 && offerProducts.every(Boolean);
+
+  const addOffer = () => {
+    if (!offerQuote || !offerProductsReady) return;
+    const groupId = typeof window.crypto?.randomUUID === 'function'
+      ? window.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    setRows(current => {
+      const last = current[current.length - 1];
+      // Reuse a blank draft (including a customer chosen before the offer).
+      const canReuse = last && !last.product && !last.quantity && !last.unit_price
+        && !last.discount_type && !last.has_delivery && !last.notes;
+      const date = last?.date || dayjs();
+      const lines = offerQuote.items.map((line, index) => ({
+        ...createEmptyRow(index),
+        id: groupId + '-' + index,
+        date,
+        customer: canReuse ? last.customer : null,
+        product: offerProducts[index],
+        quantity: line.quantity,
+        unit_price: line.unitCents / 100,
+        discount_type: line.discountCents ? 'fixed' : null,
+        discount_value: line.discountCents ? line.discountCents / 100 : '',
+        has_delivery: line.hasDelivery,
+        delivery_charge: line.hasDelivery ? line.deliveryCents / 100 : '',
+        offerLine: { ...line, groupId, code: selectedOffer.code, confirmation: offerQuote.confirmation, primary: index === 0 },
+      }));
+      return [...(canReuse ? current.slice(0, -1) : current), ...lines];
+    });
+  };
+
+  const convertOfferToCustom = (groupId) => {
+    setRows(current => current.map(row => {
+      if (row.offerLine?.groupId !== groupId) return row;
+      const { offerLine, ...custom } = row;
+      return {
+        ...custom,
+        notes: [row.notes, 'Converted from ' + offerLine.code + '. Original order ref: ' + groupId].filter(Boolean).join(' | '),
+      };
+    }));
+  };
+
+  const copyConfirmation = async (confirmation) => {
+    try {
+      await navigator.clipboard.writeText(confirmation);
+      showSnackbar('Order confirmation copied.');
+    } catch {
+      showSnackbar('Clipboard unavailable. Select and copy the confirmation text instead.', 'info');
+    }
   };
 
   // Calculate total for a row
@@ -227,6 +306,7 @@ const QuickSalesEntry = () => {
   // Validate row
   const validateRow = (row) => {
     const errors = [];
+    if (!row.date?.isValid()) errors.push('Valid date required');
     if (!row.customer) errors.push('Customer required');
     if (!row.product) errors.push('Product required');
     if (!row.quantity || parseFloat(row.quantity) <= 0) errors.push('Valid quantity required');
@@ -277,7 +357,7 @@ const QuickSalesEntry = () => {
           delivery_cost: row.has_delivery ? (parseFloat(row.delivery_cost) || 0) : 0,
           delivery_status: row.has_delivery ? row.delivery_status : null,
           is_promotional: row.is_promotional,
-          notes: row.notes || null,
+          notes: offerLineNotes(row, rows),
         };
       });
 
@@ -321,27 +401,7 @@ const QuickSalesEntry = () => {
 
   // Download CSV template
   const downloadTemplate = () => {
-    const headers = [
-      'Date (YYYY-MM-DD)',
-      'Customer Name',
-      'Product Name',
-      'Quantity',
-      'Unit Price',
-      'Discount Type (percentage/fixed)',
-      'Discount Value',
-      'Has Delivery (true/false)',
-      'Delivery Company',
-      'Delivery Charge',
-      'Delivery Cost',
-      'Delivery Status',
-      'Is Promotional (true/false)',
-      'Notes'
-    ];
-    
-    const csvContent = headers.join(',') + '\n' +
-      '2025-01-01,John Doe,Product A,10,50.00,percentage,10,false,,,,,false,Sample note';
-    
-    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const blob = new Blob([template], { type: 'text/csv;charset=utf-8' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -354,6 +414,7 @@ const QuickSalesEntry = () => {
   const handleCsvUpload = (event) => {
     const file = event.target.files[0];
     if (!file) return;
+    event.target.value = '';
 
 
     const reader = new FileReader();
@@ -363,60 +424,27 @@ const QuickSalesEntry = () => {
       parseCsv(text);
     };
     
+    reader.onerror = () => showSnackbar('Could not read this CSV file.', 'error');
     reader.readAsText(file);
   };
 
   // Parse CSV content
-  const parseCsv = (text) => {
-    const lines = text.split('\n').filter(line => line.trim());
-    if (lines.length < 2) {
-      showSnackbar('CSV file is empty or invalid', 'error');
-      return;
-    }
-
-
-    const preview = [];
-    const errors = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const values = lines[i].split(',').map(v => v.trim());
-      
-      const row = {
-        lineNumber: i + 1,
-        date: values[0] || '',
-        customerName: values[1] || '',
-        productName: values[2] || '',
-        quantity: values[3] || '',
-        unitPrice: values[4] || '',
-        discountType: values[5] || '',
-        discountValue: values[6] || '',
-        hasDelivery: values[7] || 'false',
-        deliveryCompany: values[8] || '',
-        deliveryCharge: values[9] || '',
-        deliveryCost: values[10] || '',
-        deliveryStatus: values[11] || 'pending',
-        isPromotional: values[12] || 'false',
-        notes: values[13] || '',
-      };
-
-      // Validate row
-      const rowErrors = [];
-      if (!row.date || !dayjs(row.date).isValid()) rowErrors.push('Invalid date');
-      if (!row.customerName) rowErrors.push('Customer name required');
-      if (!row.productName) rowErrors.push('Product name required');
-      if (!row.quantity || isNaN(row.quantity)) rowErrors.push('Invalid quantity');
-      if (!row.unitPrice || isNaN(row.unitPrice)) rowErrors.push('Invalid unit price');
-
-      if (rowErrors.length > 0) {
-        errors.push({ lineNumber: row.lineNumber, errors: rowErrors });
-      }
-
-      preview.push(row);
-    }
-
+  const parseCsv = async (text) => {
+    const {rows:preview, errors} = readSalesCsv(text);
     setCsvPreview(preview);
     setCsvErrors(errors);
+    setCsvPlan(null);
+    setAllowNewCustomers(false);
     setCsvDialogOpen(true);
+    if (errors.length) return;
+    setCsvChecking(true);
+    try {
+      setCsvPlan(await prepareCsvImport(preview));
+    } catch {
+      setCsvErrors([{ lineNumber: 0, errors: ['Could not check the catalog and existing orders. Reopen the CSV to retry.'] }]);
+    } finally {
+      setCsvChecking(false);
+    }
   };
 
   // Quick add customer
@@ -475,80 +503,120 @@ const QuickSalesEntry = () => {
     }
   };
 
-  // Import CSV data
-  const importCsvData = async () => {
-    if (csvErrors.length > 0) {
-      showSnackbar('Please fix all errors before importing', 'error');
-      return;
+  // Read current records at preview and again at confirmation. Never write
+  // customer records simply because a CSV was opened.
+  const prepareCsvImport = async (inputRows) => {
+    const [currentCustomers, currentProducts, currentCouriers] = await Promise.all([
+      loadCustomerRecords(),
+      supabase.from('products').select('id,name,unit_price').eq('status', 'active').order('name'),
+      supabase.from('delivery_companies').select('id,name').eq('status', 'active').order('name'),
+    ]);
+    if (currentProducts.error || currentCouriers.error) throw currentProducts.error || currentCouriers.error;
+    const rowsOnDates = [];
+    if (inputRows[0]?.orderId) {
+      // IDs are unique across dates, including references in historical notes.
+      for (let offset = 0; ; offset += 500) {
+        const {data,error} = await supabase.from('sales').select('notes')
+          .or('notes.like.Order ID: *,notes.like.DAN-*').order('id').range(offset,offset+499);
+        if (error) throw error;
+        rowsOnDates.push(...data);
+        if (data.length < 500) break;
+      }
+    } else {
+      const dates = [...new Set(inputRows.map(row => row.date))];
+      for (let index=0; index<dates.length; index+=31) {
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('sales')
+          .select('id,date,customer_id,product_id,quantity,unit_price,notes')
+          .in('date', dates.slice(index,index+31)).order('id').range(offset, offset + 499);
+        if (error) throw error;
+        rowsOnDates.push(...(data || []));
+        if (!data || data.length < 500) break;
+      }
+      }
     }
-
-    setLoading(true);
-    try {
-      const salesData = [];
-
-      for (const row of csvPreview) {
-        // Find customer
-        const customer = customers.find(c => 
-          c.name.toLowerCase() === row.customerName.toLowerCase()
-        );
-        if (!customer) {
-          throw new Error(`Customer "${row.customerName}" not found at line ${row.lineNumber}`);
-        }
-
-        // Find product
-        const product = products.find(p => 
-          p.name.toLowerCase() === row.productName.toLowerCase()
-        );
-        if (!product) {
-          throw new Error(`Product "${row.productName}" not found at line ${row.lineNumber}`);
-        }
-
-        // Find delivery company if needed
-        let deliveryCompanyId = null;
-        if (row.hasDelivery === 'true' && row.deliveryCompany) {
-          const deliveryCompany = deliveryCompanies.find(dc => 
-            dc.name.toLowerCase() === row.deliveryCompany.toLowerCase()
-          );
-          if (!deliveryCompany) {
-            throw new Error(`Delivery company "${row.deliveryCompany}" not found at line ${row.lineNumber}`);
-          }
-          deliveryCompanyId = deliveryCompany.id;
-        }
-
-        salesData.push({
-          date: row.date,
-          customer_id: customer.id,
-          product_id: product.id,
-          quantity: parseFloat(row.quantity),
-          unit_price: parseFloat(row.unitPrice),
-          discount_type: row.discountType || null,
-          discount_value: row.discountValue ? parseFloat(row.discountValue) : 0,
-          has_delivery: row.hasDelivery === 'true',
-          delivery_company: deliveryCompanyId,
-          delivery_charge: row.deliveryCharge ? parseFloat(row.deliveryCharge) : 0,
-          delivery_cost: row.deliveryCost ? parseFloat(row.deliveryCost) : 0,
-          delivery_status: row.deliveryStatus || 'pending',
-          is_promotional: row.isPromotional === 'true',
-          notes: row.notes || null,
+    const previousRefs = rowsOnDates.map(sale => orderRef(sale.notes)).filter(Boolean);
+    const plan = planCsvImport(inputRows, currentCustomers, currentProducts.data || [], currentCouriers.data || [], previousRefs);
+    if (plan.mode === 'standard') {
+      const signature = sale => JSON.stringify([sale.date,sale.customer_id,sale.product_id,Number(sale.quantity),Number(sale.unit_price)]);
+      const known = new Set(rowsOnDates.map(signature));
+      plan.possibleDuplicates = [];
+      for (const item of plan.items) {
+        const id = signature(item.sale);
+        if (known.has(id)) plan.possibleDuplicates.push(item.row.lineNumber);
+        known.add(id);
+      }
+    }
+    if (plan.mode === 'historical') {
+      for (const item of plan.items) {
+        if (!item.sale.customer_id) continue;
+        const maybeDuplicate = rowsOnDates.some(sale => !orderRef(sale.notes)
+          && sale.date === item.sale.date && sale.customer_id === item.sale.customer_id
+          && sale.product_id === item.sale.product_id && Number(sale.quantity) === item.sale.quantity
+          && Number(sale.unit_price) === item.sale.unit_price);
+        if (maybeDuplicate) plan.errors.push({
+          lineNumber: item.row.lineNumber,
+          errors: ['A similar sale already exists on this date. Verify it before importing.'],
         });
       }
+    }
+    return plan;
+  };
 
-      const { data, error } = await supabase
-        .from('sales')
-        .insert(salesData)
-        .select();
-
+  const importCsvData = async () => {
+    if (loading || csvChecking || !csvPlan || csvErrors.length || csvPlan.errors.length) return;
+    if (csvPlan.newCustomers.size && !allowNewCustomers) return;
+    if (csvPlan.possibleDuplicates?.length && !window.confirm('Similar sales found. Import these rows anyway?')) return;
+    setLoading(true);
+    let created = [];
+    try {
+      const plan = await prepareCsvImport(csvPreview);
+      setCsvPlan(plan);
+      if (plan.errors.length) return;
+      if (JSON.stringify(plan.possibleDuplicates) !== JSON.stringify(csvPlan.possibleDuplicates) ||
+          JSON.stringify(plan.items.map(i=>i.sale)) !== JSON.stringify(csvPlan.items.map(i=>i.sale))) {
+        setAllowNewCustomers(false);
+        showSnackbar('Matches changed. Review the updated preview.', 'warning');
+        return;
+      }
+      if (plan.newCustomers.size && !allowNewCustomers) return;
+      // Requiring a new confirmation if the set expands prevents silently
+      // making more customer records than the person saw in the preview.
+      const previewNames = new Set(csvPlan.newCustomers.keys());
+      if ([...plan.newCustomers.keys()].some(name => !previewNames.has(name))) {
+        setAllowNewCustomers(false);
+        showSnackbar('Customer matches changed. Review the refreshed preview before importing.', 'warning');
+        return;
+      }
+      if (plan.newCustomers.size) {
+        const { data, error } = await supabase.from('customers')
+          .insert([...plan.newCustomers.values()]).select('id,name,phone,location');
+        if (error) throw error;
+        created = data || [];
+        setCustomers(prev => [...prev, ...created.filter(c => !prev.some(p => p.id === c.id))]
+          .sort((a, b) => a.name.localeCompare(b.name)));
+      }
+      const createdIds = new Map(created.map(customer => [
+        plan.mode === 'orders' ? customer.phone : customer.name.trim().toLowerCase(), customer.id
+      ]));
+      const salesData = plan.items.map(item => {
+        const customerId = item.sale.customer_id || createdIds.get(item.newCustomerKey);
+        if (!customerId) throw new Error('A customer record could not be verified. No sale was submitted.');
+        return { ...item.sale, customer_id: customerId };
+      });
+      const { data, error } = await supabase.from('sales').insert(salesData).select('id');
       if (error) throw error;
-
-      showSnackbar(`Successfully imported ${data.length} sale(s)!`, 'success');
+      showSnackbar('Successfully imported ' + data.length + ' sales line(s).', 'success');
       setCsvDialogOpen(false);
-
       setCsvPreview([]);
       setCsvErrors([]);
-
+      setCsvPlan(null);
     } catch (error) {
-      console.error('Error importing CSV:', error);
-      showSnackbar('Error importing: ' + error.message, 'error');
+      setAllowNewCustomers(false);
+      const retryText = created.length
+        ? ' Customer records were created. Reopen the CSV to check current records before retrying.'
+        : ' Reopen the CSV to check what already exists before retrying.';
+      showSnackbar('Import did not complete: ' + error.message + retryText, 'error');
     } finally {
       setLoading(false);
     }
@@ -557,6 +625,7 @@ const QuickSalesEntry = () => {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (csvDialogOpen || loading) return;
       // Ctrl/Cmd + S to save
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
@@ -571,7 +640,7 @@ const QuickSalesEntry = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [rows]);
+  }, [rows, csvDialogOpen, loading]);
 
   const showDelivery = rows.some(row => row.has_delivery);
   return (
@@ -597,11 +666,53 @@ const QuickSalesEntry = () => {
                 type="file"
                 hidden
                 accept=".csv"
+                disabled={csvChecking || loading}
                 onChange={handleCsvUpload}
               />
             </Button>
           </Stack>
         </Box>
+
+        <Paper variant="outlined" aria-label="Offer presets" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2 }}>
+          <Typography variant="h6" component="h2">Offer presets</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Add an offer at the listed price, or use Add Row below for a custom order.
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}>
+            <TextField id="order-offer" select size="small" label="Offer" value={offerCode} sx={{ minWidth: { sm: 300 } }}
+              onChange={event => { setOfferCode(event.target.value); setOfferDelivery(''); }}>
+              <MenuItem value=""><em>Choose an offer</em></MenuItem>
+              {DANIL_OFFERS.map(offer => (
+                <MenuItem key={offer.code} value={offer.code}>
+                  {offer.code} · {offer.label} · {money(offer.productsCents)}{offer.freeDelivery ? ' delivered' : ' + delivery'}
+                </MenuItem>
+              ))}
+            </TextField>
+            {selectedOffer && !selectedOffer.freeDelivery && (
+              <TextField size="small" label="Customer delivery charge" value={offerDelivery}
+                onChange={event => setOfferDelivery(event.target.value)}
+                inputProps={{ inputMode: 'decimal' }}
+                InputProps={{ startAdornment: <InputAdornment position="start">$</InputAdornment> }}
+                helperText="Enter the actual charge, or 0 for no charge."
+                error={offerDelivery !== '' && !offerQuote} />
+            )}
+            <Button variant="contained" onClick={addOffer} disabled={!offerQuote || !offerProductsReady || loading}>
+              Add offer
+            </Button>
+            <Button variant="outlined" onClick={() => copyConfirmation(offerQuote.confirmation)} disabled={!offerQuote}
+              startIcon={<CopyIcon />}>Copy confirmation</Button>
+          </Stack>
+          {selectedOffer && !offerProductsReady && (
+            <Alert severity="warning" sx={{ mt: 1.5 }}>
+              The catalog needs one active, unambiguous product match for each item in this offer. Use custom entry if more than one matches.
+            </Alert>
+          )}
+          {offerQuote && (
+            <Typography component="p" variant="body2" sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>
+              {offerQuote.confirmation}
+            </Typography>
+          )}
+        </Paper>
 
         <Paper variant="outlined" sx={{ p: {xs:1.5,sm:2}, mb:2 }}>
           <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mb: 2 }}>
@@ -659,7 +770,10 @@ const QuickSalesEntry = () => {
               <TableBody>
                 {rows.map((row, index) => (
                   <TableRow key={row.id} hover>
-                    <TableCell data-label="Row">{index + 1}</TableCell>
+                    <TableCell data-label="Row">
+                      {index + 1}
+                      {row.offerLine && <Chip size="small" label={row.offerLine.code} sx={{ ml: 0.5 }} />}
+                    </TableCell>
                     
                     {/* Date */}
                     <TableCell data-label="Date">
@@ -733,6 +847,7 @@ const QuickSalesEntry = () => {
                     <TableCell data-label="Product *">
                       <Autocomplete
                         value={row.product}
+                        disabled={!!row.offerLine}
                         onChange={(e, newValue) => updateRow(index, 'product', newValue)}
                         options={products}
                         getOptionLabel={(option) => option.name || ''}
@@ -774,11 +889,17 @@ const QuickSalesEntry = () => {
                         type="number"
                         size="small"
                         value={row.quantity}
+                        disabled={!!row.offerLine}
                         onChange={(e) => updateRow(index, 'quantity', e.target.value)}
                         placeholder="Qty" inputProps={{'aria-label':'Qty'}}
                         error={attempted && (!row.quantity || parseFloat(row.quantity) <= 0)}
                         fullWidth
                       />
+                      {!!row.offerLine?.free && (
+                        <Typography variant="caption" component="div" sx={{ whiteSpace: 'nowrap' }}>
+                          {row.offerLine.quantity - row.offerLine.free} paid + {row.offerLine.free} free
+                        </Typography>
+                      )}
                     </TableCell>
 
                     {/* Unit Price */}
@@ -787,6 +908,7 @@ const QuickSalesEntry = () => {
                         type="number"
                         size="small"
                         value={row.unit_price}
+                        disabled={!!row.offerLine}
                         onChange={(e) => updateRow(index, 'unit_price', e.target.value)}
                         placeholder="Price" inputProps={{'aria-label':'Price'}}
                         error={attempted && (!row.unit_price || parseFloat(row.unit_price) <= 0)}
@@ -805,6 +927,7 @@ const QuickSalesEntry = () => {
                           size="small"
                           SelectProps={{displayEmpty:true, inputProps:{'aria-label':'Discount type'}}}
                           value={row.discount_type || ''}
+                          disabled={!!row.offerLine}
                           onChange={(e) => updateRow(index, 'discount_type', e.target.value || null)}
                           sx={{ width: 60 }}
                         >
@@ -818,6 +941,7 @@ const QuickSalesEntry = () => {
                             size="small"
                             inputProps={{'aria-label':'Discount value'}}
                             value={row.discount_value}
+                            disabled={!!row.offerLine}
                             onChange={(e) => updateRow(index, 'discount_value', e.target.value)}
                             sx={{ width: 60 }}
                           />
@@ -833,6 +957,7 @@ const QuickSalesEntry = () => {
                             size="small"
                             inputProps={{'aria-label':'Delivery'}}
                             checked={row.has_delivery}
+                            disabled={!!row.offerLine}
                             onChange={(e) => updateRow(index, 'has_delivery', e.target.checked)}
                           />
                         }
@@ -864,6 +989,7 @@ const QuickSalesEntry = () => {
                               type="number"
                               size="small"
                               value={row.delivery_charge}
+                              disabled={!!row.offerLine}
                               onChange={(e) => updateRow(index, 'delivery_charge', e.target.value)}
                               placeholder="Charge" inputProps={{'aria-label':'Charge'}}
                               InputProps={{
@@ -897,24 +1023,32 @@ const QuickSalesEntry = () => {
                     {/* Actions */}
                     <TableCell data-label="Actions">
                       <Stack direction="row" spacing={0.5}>
-                        <Tooltip title="Duplicate">
-                          <IconButton
-                            size="small"
-                            onClick={() => duplicateRow(index)}
-                            color="primary"
-                          >
-                            <CopyIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Delete">
-                          <IconButton
-                            size="small"
-                            onClick={() => deleteRow(index)}
-                            color="error"
-                          >
-                            <DeleteIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
+                        {!row.offerLine && (
+                          <Tooltip title="Duplicate">
+                            <IconButton size="small" onClick={() => duplicateRow(index)} color="primary" aria-label="Duplicate row">
+                              <CopyIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                        {row.offerLine?.primary && (
+                          <>
+                            <Tooltip title="Copy this order confirmation">
+                              <IconButton size="small" aria-label="Copy this order confirmation"
+                                onClick={() => copyConfirmation(row.offerLine.confirmation)}>
+                                <CopyIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                            <Button size="small" onClick={() => convertOfferToCustom(row.offerLine.groupId)}>Make custom</Button>
+                          </>
+                        )}
+                        {(!row.offerLine || row.offerLine.primary) && (
+                          <Tooltip title={row.offerLine ? 'Remove offer' : 'Delete row'}>
+                            <IconButton size="small" onClick={() => deleteRow(index)} color="error"
+                              aria-label={row.offerLine ? 'Remove offer' : 'Delete row'}>
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -979,7 +1113,7 @@ const QuickSalesEntry = () => {
         </Dialog>
 
         {/* CSV Import Dialog */}
-        <Dialog open={csvDialogOpen} onClose={() => setCsvDialogOpen(false)} maxWidth="lg" fullWidth>
+        <Dialog open={csvDialogOpen} onClose={() => { if (!csvChecking && !loading) setCsvDialogOpen(false); }} maxWidth="lg" fullWidth>
           <DialogTitle>
             CSV Import Preview
             {csvErrors.length > 0 && (
@@ -992,38 +1126,80 @@ const QuickSalesEntry = () => {
             )}
           </DialogTitle>
           <DialogContent>
-            {csvErrors.length > 0 && (
+            {csvChecking && <Alert severity="info" sx={{ mb: 2 }}>Checking customers, products, and previously imported orders…</Alert>}
+            {(csvErrors.length > 0 || csvPlan?.errors.length > 0) && (
               <Alert severity="error" sx={{ mb: 2 }}>
                 <Typography variant="subtitle2">Errors found:</Typography>
-                {csvErrors.map((err, i) => (
+                {[...csvErrors, ...(csvPlan?.errors || [])].map((err, i) => (
                   <Typography key={i} variant="body2">
-                    Line {err.lineNumber}: {err.errors.join(', ')}
+                    {err.lineNumber ? 'Line ' + err.lineNumber + ': ' : ''}{err.errors.join(', ')}
                   </Typography>
                 ))}
               </Alert>
             )}
+            {csvPlan && csvPlan.mode !== 'standard' && !csvPlan.errors.length && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                {new Set(csvPlan.items.map(item => item.ref)).size} orders · {csvPlan.items.length} sales lines.
+                {csvPlan.newCustomers.size > 0 && (
+                  <FormControlLabel sx={{ display: 'flex', mt: 0.5 }} control={
+                    <Switch checked={allowNewCustomers} disabled={loading}
+                      inputProps={{ 'aria-label': 'Allow creating missing customers' }}
+                      onChange={event => setAllowNewCustomers(event.target.checked)} />
+                  } label={'Create ' + csvPlan.newCustomers.size + ' new customer records on import.' + (csvPlan.mode === 'historical' ? ' Unknown phones are marked N/A.' : '')} />
+                )}
+              </Alert>
+            )}
             
+            {!!csvPlan?.possibleDuplicates?.length && <Alert severity="warning" sx={{mb:2}}>
+              Possible duplicate sales on rows {csvPlan.possibleDuplicates.join(', ')}. This file has no order IDs.
+            </Alert>}
+            {csvPlan && !csvPlan.errors.length && (
+              <Typography sx={{mb:2,fontWeight:600}}>
+                Customer total ${csvPreview.reduce((sum,r)=>sum+totals(r).total,0).toFixed(2)}
+                {' · '}Delivery cost ${csvPreview.reduce((sum,r)=>sum+Number(r.deliveryCost),0).toFixed(2)}
+              </Typography>
+            )}
             <TableContainer sx={{ maxHeight: 400 }}>
               <Table size="small">
                 <TableHead>
                   <TableRow>
                     <TableCell>Line</TableCell>
+                    <TableCell>Order ID</TableCell>
                     <TableCell>Date</TableCell>
                     <TableCell>Customer</TableCell>
+                    {csvPlan && csvPlan.mode !== 'standard' && <TableCell>Customer handling</TableCell>}
                     <TableCell>Product</TableCell>
                     <TableCell>Qty</TableCell>
                     <TableCell>Price</TableCell>
+                    <TableCell>Discount</TableCell>
+                    <TableCell>Delivery charge</TableCell>
+                    <TableCell>Delivery cost</TableCell>
+                    <TableCell>Total</TableCell>
+                    <TableCell>Payment</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {csvPreview.map((row, i) => (
                     <TableRow key={i}>
                       <TableCell>{row.lineNumber}</TableCell>
+                      <TableCell>{row.orderId || orderRef(row.notes) || '-'}</TableCell>
                       <TableCell>{row.date}</TableCell>
-                      <TableCell>{row.customerName}</TableCell>
+                      <TableCell>{row.customerName}<br/>{row.phone} {row.location}</TableCell>
+                      {csvPlan && csvPlan.mode !== 'standard' && (
+                        <TableCell>{(() => {
+                          const item = csvPlan.items.find(item => item.row.lineNumber === row.lineNumber);
+                          if (!item) return 'Blocked';
+                          return item.newCustomerKey ? 'Create customer' : 'Use existing record';
+                        })()}</TableCell>
+                      )}
                       <TableCell>{row.productName}</TableCell>
                       <TableCell>{row.quantity}</TableCell>
                       <TableCell>${row.unitPrice}</TableCell>
+                      <TableCell>{!csvErrors.length && "$"+totals(row).discount.toFixed(2)}</TableCell>
+                      <TableCell>${row.deliveryCharge || '0'}</TableCell>
+                      <TableCell>${row.deliveryCost || '0'}</TableCell>
+                      <TableCell>{!csvErrors.length && "$"+totals(row).total.toFixed(2)}</TableCell>
+                      <TableCell>{row.paymentMethod} {row.paymentStatus}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -1031,11 +1207,12 @@ const QuickSalesEntry = () => {
             </TableContainer>
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setCsvDialogOpen(false)}>Cancel</Button>
+            <Button onClick={() => setCsvDialogOpen(false)} disabled={csvChecking || loading}>Cancel</Button>
             <Button
               variant="contained"
               onClick={importCsvData}
-              disabled={loading || csvErrors.length > 0}
+              disabled={loading || csvChecking || !csvPlan || csvErrors.length > 0 || csvPlan.errors.length > 0
+                || (csvPlan.newCustomers.size > 0 && !allowNewCustomers)}
             >
               {loading ? <CircularProgress size={24} /> : `Import ${csvPreview.length} Row(s)`}
             </Button>
