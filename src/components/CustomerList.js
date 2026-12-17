@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { lineNet, orderKey } from '../constants/orderSales';
 import {
   Paper,
   Table,
@@ -81,47 +82,26 @@ function CustomerList() {
       if (customersError) throw customersError;
 
       // Then, fetch sales data for these customers
-      const { data: salesData, error: salesError } = await supabase
-        .from('sales')
-        .select('*');
+      const salesByCustomer = new Map();
+      let offset = 0;
+      while (true) {
+        const { data, error } = await supabase.from('sales')
+          .select('id,order_group_id,customer_id,date,quantity,unit_price,discount_type,discount_value')
+          .order('id').range(offset, offset + 999);
+        if (error) throw error;
+        for (const sale of data) {
+          if (!salesByCustomer.has(sale.customer_id)) salesByCustomer.set(sale.customer_id, []);
+          salesByCustomer.get(sale.customer_id).push(sale);
+        }
+        if (data.length < 1000) break;
+        offset += data.length;
+      }
 
-      if (salesError) throw salesError;
-
-      console.log('Sales data:', salesData); // Debug log
-
-      // Calculate purchase history for each customer
       const customersWithHistory = customersData.map(customer => {
-        const customerSales = salesData.filter(sale => sale.customer_id === customer.id);
-        const totalTransactions = customerSales.length;
-        
-        // Calculate total spent with discount
-        const totalSpent = customerSales.reduce((sum, sale) => {
-          // Debug logs
-          console.log('Processing sale:', sale);
-          console.log('Quantity:', sale.quantity);
-          console.log('Unit price:', sale.unit_price);
-          console.log('Discount type:', sale.discount_type);
-          console.log('Discount value:', sale.discount_value);
+        const customerSales = salesByCustomer.get(customer.id) || [];
+        const totalTransactions = new Set(customerSales.map(orderKey)).size;
+        const totalSpent = customerSales.reduce((sum, sale) => sum + lineNet(sale), 0);
 
-          const subtotal = sale.quantity * sale.unit_price;
-          console.log('Subtotal:', subtotal);
-
-          let discountAmount = 0;
-          if (sale.discount_type === 'percentage') {
-            discountAmount = (sale.discount_value / 100) * subtotal;
-          } else if (sale.discount_type === 'fixed') {
-            discountAmount = sale.discount_value || 0;
-          }
-          console.log('Discount amount:', discountAmount);
-
-          const finalAmount = subtotal - discountAmount;
-          console.log('Final amount:', finalAmount);
-
-          return sum + finalAmount;
-        }, 0);
-
-        console.log(`Total spent for customer ${customer.name}:`, totalSpent); // Debug log
-        
         // Find first and last purchase dates
         const purchaseDates = customerSales.map(sale => new Date(sale.date).getTime());
         const firstPurchaseDate = purchaseDates.length > 0 ? new Date(Math.min(...purchaseDates)) : null;

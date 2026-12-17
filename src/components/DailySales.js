@@ -13,7 +13,6 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  TablePagination,
   IconButton,
   Dialog,
   DialogTitle,
@@ -28,22 +27,17 @@ import {
   Snackbar,
   Alert,
   Divider,
-  InputAdornment,
   Autocomplete,
-  ListSubheader,
   CircularProgress,
   Checkbox,
   Toolbar,
-  Chip,
 } from '@mui/material';
 import {
   AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import EditIcon from '@mui/icons-material/Edit';
-import SaveIcon from '@mui/icons-material/Save';
 import CancelIcon from '@mui/icons-material/Cancel';
-import DeleteIcon from '@mui/icons-material/Delete';
 import AddIcon from '@mui/icons-material/Add';
 import LocalShippingIcon from '@mui/icons-material/LocalShipping';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
@@ -53,6 +47,12 @@ import PhoneIcon from '@mui/icons-material/Phone';
 import LocationOnIcon from '@mui/icons-material/LocationOn';
 import dayjs from 'dayjs';
 import supabase from '../supabaseClient';
+import OrderProducts from './OrderProducts';
+import OrderLineSummary from './OrderLineSummary';
+import {
+  buildSaleRows, customerDelivery, emptySaleLine, groupSales, orderDiscount,
+  orderProductNames, orderQuantity, orderSubtotal, orderTotal,
+} from '../constants/orderSales';
 import SaleDetailView from './SaleDetailView';
 
 // Initial states for new product and customer
@@ -77,12 +77,6 @@ const DELIVERY_STATUSES = {
   DELIVERED: 'delivered',
   FAILED: 'failed',
   RETURNED: 'returned'
-};
-
-// Add discount type constants
-const DISCOUNT_TYPES = {
-  PERCENTAGE: 'percentage',
-  FIXED: 'fixed'
 };
 
 // Update initial sale data
@@ -111,10 +105,15 @@ function DailySales() {
   const [products, setProducts] = useState([]);
   const [deliveryCompanies, setDeliveryCompanies] = useState([]);
   const [saleData, setSaleData] = useState(initialSaleData);
+  const [extraLines, setExtraLines] = useState([]);
+  const [savingSale, setSavingSale] = useState(false);
+  const saveInFlight = React.useRef(false);
+  const draftOrderId = React.useRef(null);
   const [editingId, setEditingId] = useState(null);
   const [editedSale, setEditedSale] = useState({});
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const activeForm = editingId ? editedSale : saleData;
+  const draftLines = editingId ? [editedSale] : [saleData, ...extraLines];
+  const draftOrder = { ...activeForm, lines: draftLines };
   const [openNewDialog, setOpenNewDialog] = useState(false);
   const [loading, setLoading] = useState(true);
   
@@ -189,17 +188,21 @@ function DailySales() {
         `)
         .gte('date', dateRange.startDate.format('YYYY-MM-DD'))
         .lte('date', dateRange.endDate.format('YYYY-MM-DD'))
-        .order('date', { ascending: false });
+        .order('date', { ascending: false })
+        .order('id', { ascending: false });
 
       if (selectedLocation) {
         query = query.eq('customers.location', selectedLocation);
       }
 
-      const { data, error } = await query;
-
-      if (error) throw error;
-
-      setSales(data || []);
+      const rows = [];
+      while (true) {
+        const { data, error } = await query.range(rows.length, rows.length + 999);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+      setSales(groupSales(rows));
       setLoading(false);
     } catch (error) {
       console.error('Error fetching sales:', error.message);
@@ -315,104 +318,47 @@ function DailySales() {
     setDateRange({ startDate, endDate });
   };
 
-  useEffect(() => {
-    memoizedFetchSales();
-  }, [dateRange.startDate, dateRange.endDate, selectedLocation]);
+  const patchProductLine = (index, patch) => {
+    if (editingId) setEditedSale(previous => ({ ...previous, ...patch }));
+    else if (index === 0) setSaleData(previous => ({ ...previous, ...patch }));
+    else setExtraLines(previous => previous.map((line, i) => i === index - 1 ? { ...line, ...patch } : line));
+  };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    console.log('Submitting form...', editingId ? editedSale : saleData);
-    
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
+    setSavingSale(true);
     try {
-      const formData = editingId ? editedSale : saleData;
-      
-      if (!formData.customer_id || !formData.product_id || !formData.quantity || !formData.unit_price) {
-        showSnackbar('Please fill in all required fields', 'error');
-        return;
-      }
-
-      const now = new Date().toISOString();
-      const subtotal = Number(formData.quantity) * Number(formData.unit_price);
-      
-      // Calculate discount
-      let discountAmount = 0;
-      if (formData.discount_type === DISCOUNT_TYPES.PERCENTAGE) {
-        discountAmount = (subtotal * Number(formData.discount_value)) / 100;
-      } else if (formData.discount_type === DISCOUNT_TYPES.FIXED) {
-        discountAmount = Number(formData.discount_value);
-      }
-
-      // Calculate delivery charge
-      const deliveryCharge = formData.is_promotional ? 0 : Number(formData.delivery_charge);
-      
-      // Calculate final total
-      const total = subtotal - discountAmount + deliveryCharge;
-
-      const saleRecord = {
-        date: formData.date.format('YYYY-MM-DD'),
-        customer_id: formData.customer_id,
-        product_id: formData.product_id,
-        quantity: Number(formData.quantity),
-        unit_price: Number(formData.unit_price),
-        has_delivery: formData.has_delivery,
-        delivery_charge: deliveryCharge,
-        delivery_cost: formData.has_delivery ? Number(formData.delivery_cost) : 0,
-        is_promotional: formData.is_promotional,
-        delivery_status: formData.has_delivery ? DELIVERY_STATUSES.PENDING : null,
-        delivery_notes: formData.delivery_notes || null,
-        delivery_company: formData.has_delivery ? formData.delivery_company : null,
-        delivery_updated_at: formData.has_delivery ? now : null,
-        discount_type: formData.discount_type || null,
-        discount_value: formData.discount_type ? Number(formData.discount_value) : 0,
-        payment_status: formData.payment_status || 'paid'
-      };
-
-      let result;
+      // Keep the same id on an uncertain retry. The unique line index
+      // prevents the same mixed order from being inserted twice.
+      if (draftLines.length > 1 && !draftOrderId.current) draftOrderId.current = crypto.randomUUID();
+      const rows = buildSaleRows(activeForm, draftLines, draftOrderId.current);
       if (editingId) {
-        // Update existing sale
-        const { data: updatedSale, error: updateError } = await supabase
-          .from('sales')
-          .update(saleRecord)
-          .eq('id', editingId)
-          .select();
-
-        if (updateError) throw updateError;
-        result = updatedSale;
-        showSnackbar('Sale updated successfully', 'success');
+        const { error } = await supabase.from('sales').update(rows[0]).eq('id', editingId);
+        if (error) throw error;
       } else {
-        // Insert new sale
-        const { data: newSale, error: insertError } = await supabase
-          .from('sales')
-          .insert([saleRecord])
-          .select();
-
-        if (insertError) throw insertError;
-        result = newSale;
-        showSnackbar('Sale created successfully', 'success');
+        // One PostgREST INSERT transaction, not one request per product.
+        const { error } = await supabase.from('sales').insert(rows);
+        if (error?.code === '23505' && draftOrderId.current) {
+          throw new Error('This order may already be saved. Check Daily Sales before starting it again.');
+        }
+        if (error) throw error;
       }
-
-      // Fetch updated sales list
-      await memoizedFetchSales();
-      
-      // Reset form
       setEditingId(null);
       setEditedSale({});
       setSaleData(initialSaleData);
+      setExtraLines([]);
+      draftOrderId.current = null;
       setOpenNewDialog(false);
-      
+      await memoizedFetchSales();
+      showSnackbar(editingId ? 'Sale updated successfully' : 'Sale created successfully');
     } catch (error) {
-      console.error('Error:', error);
-      showSnackbar(error.message, 'error');
+      showSnackbar(error.message || 'Could not save the sale. Check Daily Sales before retrying.', 'error');
+    } finally {
+      saveInFlight.current = false;
+      setSavingSale(false);
     }
-  };
-
-  const handleProductChange = (productId) => {
-    const product = products.find(p => p.id === productId);
-    setSaleData({
-      ...saleData,
-      product_id: productId,
-      unit_price: product ? product.unit_price : ''
-    });
   };
 
   // Quick-add product handlers
@@ -448,11 +394,7 @@ function DailySales() {
 
       // Update products list and select the new product
       await fetchProducts();
-      setSaleData(prev => ({
-        ...prev,
-        product_id: data[0].id,
-        unit_price: data[0].unit_price
-      }));
+      patchProductLine(0, { product_id: data[0].id, unit_price: data[0].unit_price });
 
       handleCloseProductDialog();
       showSnackbar('Product added successfully');
@@ -519,7 +461,7 @@ function DailySales() {
       if (error) throw error;
 
       // Update local state
-      setSales(sales.map(sale => 
+      setSales(previous => previous.map(sale =>
         sale.id === saleId 
           ? { 
               ...sale, 
@@ -592,10 +534,13 @@ function DailySales() {
       setLoading(true);
       const newDateStr = bulkUpdateDialog.newDate.format('YYYY-MM-DD');
       
+      const affectedIds = sales.filter(sale => selectedRows.includes(sale.id))
+        .flatMap(sale => sale.lines.map(line => line.id));
+      if (!affectedIds.length) throw new Error('No selected sales are in the current view.');
       const { error } = await supabase
         .from('sales')
         .update({ date: newDateStr })
-        .in('id', selectedRows);
+        .in('id', affectedIds);
 
       if (error) throw error;
 
@@ -616,6 +561,10 @@ function DailySales() {
   };
 
   const handleEdit = (sale) => {
+    if (sale.order_group_id) {
+      showSnackbar('Mixed-product lines are read-only after saving. You can still update the delivery or sale date.', 'info');
+      return;
+    }
     setEditingId(sale.id);
     setEditedSale({
       ...sale,
@@ -637,54 +586,13 @@ function DailySales() {
   };
 
   const handleCancel = () => {
+    if (saveInFlight.current) return;
+    setExtraLines([]);
+    draftOrderId.current = null;
     setEditingId(null);
     setEditedSale({});
     setSaleData(initialSaleData);
     setOpenNewDialog(false);
-  };
-
-  const handleFieldChange = (field, value) => {
-    setEditedSale(prev => ({
-      ...prev,
-      [field]: value
-    }));
-  };
-
-  const handleSave = async (id) => {
-    try {
-      const { error } = await supabase
-        .from('sales')
-        .update({
-          date: editedSale.date.format('YYYY-MM-DD'),
-          customer_id: editedSale.customer_id,
-          product_id: editedSale.product_id,
-          quantity: Number(editedSale.quantity),
-          unit_price: Number(editedSale.unit_price),
-        })
-        .eq('id', id);
-
-      if (error) throw error;
-      
-      setEditingId(null);
-      await memoizedFetchSales(); // Refresh the list to get the computed total_amount
-    } catch (error) {
-      console.error('Error updating sale:', error.message);
-    }
-  };
-
-  const handleDelete = async (id) => {
-    try {
-      const { error } = await supabase
-        .from('sales')
-        .delete()
-        .eq('id', id);
-
-      if (error) throw error;
-      
-      setSales(sales.filter(sale => sale.id !== id));
-    } catch (error) {
-      console.error('Error deleting sale:', error.message);
-    }
   };
 
   // Add function to handle row click
@@ -770,7 +678,7 @@ function DailySales() {
               color: 'text.secondary'
             }}
           >
-            {sale.products?.name || 'N/A'}
+            {orderProductNames(sale)}
           </Typography>
         </Grid>
 
@@ -782,7 +690,7 @@ function DailySales() {
               color="text.secondary"
               sx={{ fontSize: 'calc(12px + 0.3vw)' }}
             >
-              Qty: {sale.quantity}
+              Qty: {orderQuantity(sale)}
             </Typography>
           </Grid>
           <Grid item xs>
@@ -795,16 +703,7 @@ function DailySales() {
                 fontWeight: 'bold'
               }}
             >
-              ${(() => {
-                const subtotal = sale.quantity * sale.unit_price;
-                const discount = sale.discount_type === DISCOUNT_TYPES.PERCENTAGE
-                  ? (subtotal * sale.discount_value) / 100
-                  : (sale.discount_value || 0);
-                const deliveryCharge = sale.has_delivery && !sale.is_promotional
-                  ? (sale.delivery_charge || 0)
-                  : 0;
-                return (subtotal - discount + deliveryCharge).toFixed(2);
-              })()}
+              ${orderTotal(sale).toFixed(2)}
             </Typography>
           </Grid>
         </Grid>
@@ -867,7 +766,7 @@ function DailySales() {
       const search = searchTerm.toLowerCase();
       return (
         (sale.customers?.name && sale.customers.name.toLowerCase().includes(search)) ||
-        (sale.products?.name && sale.products.name.toLowerCase().includes(search)) ||
+        (orderProductNames(sale).toLowerCase().includes(search)) ||
         (sale.customers?.phone && sale.customers.phone.toLowerCase().includes(search)) ||
         (sale.customers?.location && sale.customers.location.toLowerCase().includes(search))
       );
@@ -894,8 +793,8 @@ function DailySales() {
         if (bNameLower.startsWith(searchLower) && !aNameLower.startsWith(searchLower)) return 1;
         
         // Check for product name matches
-        const aProductLower = (a.products?.name || '').toLowerCase();
-        const bProductLower = (b.products?.name || '').toLowerCase();
+        const aProductLower = orderProductNames(a).toLowerCase();
+        const bProductLower = orderProductNames(b).toLowerCase();
         
         if (aProductLower === searchLower && bProductLower !== searchLower) return -1;
         if (bProductLower === searchLower && aProductLower !== searchLower) return 1;
@@ -907,21 +806,6 @@ function DailySales() {
         return new Date(b.date) - new Date(a.date);
       })
     : filteredSales;
-
-  // Calculate total for display
-  const calculateTotal = (sale) => {
-    const subtotal = sale.quantity * sale.unit_price;
-    let discountAmount = 0;
-    
-    if (sale.discount_type === DISCOUNT_TYPES.PERCENTAGE) {
-      discountAmount = (subtotal * Number(sale.discount_value)) / 100;
-    } else if (sale.discount_type === DISCOUNT_TYPES.FIXED) {
-      discountAmount = Number(sale.discount_value);
-    }
-
-    const deliveryCharge = sale.is_promotional ? 0 : Number(sale.delivery_charge || 0);
-    return subtotal - discountAmount + deliveryCharge;
-  };
 
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [isLoadingCustomers, setIsLoadingCustomers] = useState(false);
@@ -1170,7 +1054,6 @@ function DailySales() {
                   value={searchTerm}
                   onChange={(e) => {
                     setSearchTerm(e.target.value);
-                    setPage(0); // Reset to first page when searching
                   }}
                   fullWidth
                   size="small"
@@ -1330,17 +1213,21 @@ function DailySales() {
                     <TableCell>{loading ? 'Loading...' : sale.customers?.name || 'N/A'}</TableCell>
                     <TableCell>{loading ? 'Loading...' : sale.customers?.location || 'N/A'}</TableCell>
                     <TableCell>{loading ? 'Loading...' : sale.customers?.phone || 'N/A'}</TableCell>
-                    <TableCell>{loading ? 'Loading...' : sale.products?.name || 'N/A'}</TableCell>
-                    <TableCell align="right">{loading ? 'Loading...' : sale.quantity}</TableCell>
-                    <TableCell align="right">{loading ? 'Loading...' : `$${sale.unit_price}`}</TableCell>
+                    <TableCell>
+                      <Button size="small" onClick={() => handleRowClick(sale)} sx={{ textTransform: 'none', justifyContent: 'flex-start' }}>
+                        {orderProductNames(sale)}
+                      </Button>
+                    </TableCell>
+                    <TableCell align="right">{loading ? 'Loading...' : orderQuantity(sale)}</TableCell>
+                    <TableCell align="right">{loading ? 'Loading...' : (sale.lines.length === 1 ? `$${sale.unit_price}` : '—')}</TableCell>
                     <TableCell align="right">
-                      {loading ? 'Loading...' : `$${calculateTotal(sale).toFixed(2)}`}
+                      {loading ? 'Loading...' : `$${orderTotal(sale).toFixed(2)}`}
                     </TableCell>
                     <TableCell>
                       <Box sx={{ display: 'flex', gap: 1 }}>
                         <IconButton
                           size="small"
-                          aria-label="Edit sale" onClick={() => handleEdit(sale)}
+                          aria-label={sale.order_group_id ? "Mixed-product edit information" : "Edit sale"} onClick={() => handleEdit(sale)}
                           disabled={loading}
                         >
                           <EditIcon fontSize="small" />
@@ -1480,49 +1367,11 @@ function DailySales() {
                   </Box>
                 </Grid>
                 <Grid item xs={12}>
-                  <Box sx={{ display: 'flex', gap: 1 }}>
-                    <FormControl fullWidth>
-                      <InputLabel>Product</InputLabel>
-                      <Select
-                        value={editingId ? editedSale.product_id : saleData.product_id}
-                        onChange={(e) => editingId ? setEditedSale({ ...editedSale, product_id: e.target.value }) : handleProductChange(e.target.value)}
-                        label="Product"
-                      >
-                        {products.map((product) => (
-                          <MenuItem key={product.id} value={product.id}>
-                            {product.name} - ${product.unit_price}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                    <Button
-                      variant="contained"
-                      onClick={handleOpenProductDialog}
-                      sx={{ minWidth: 'auto' }}
-                    >
-                      <AddIcon />
-                    </Button>
-                  </Box>
-                </Grid>
-                <Grid item xs={6}>
-                  <TextField
-                    fullWidth
-                    label="Quantity"
-                    type="number"
-                    value={editingId ? editedSale.quantity : saleData.quantity}
-                    onChange={(e) => editingId ? setEditedSale({ ...editedSale, quantity: e.target.value }) : setSaleData({ ...saleData, quantity: e.target.value })}
-                    inputProps={{ min: "1" }}
-                  />
-                </Grid>
-                <Grid item xs={6}>
-                  <TextField
-                    fullWidth
-                    label="Unit Price"
-                    type="number"
-                    value={editingId ? editedSale.unit_price : saleData.unit_price}
-                    onChange={(e) => editingId ? setEditedSale({ ...editedSale, unit_price: e.target.value }) : setSaleData({ ...saleData, unit_price: e.target.value })}
-                    inputProps={{ step: "0.01", min: "0" }}
-                  />
+                  <OrderProducts lines={draftLines} products={products} editing={Boolean(editingId)}
+                    onChange={patchProductLine}
+                    onAdd={() => setExtraLines(previous => [...previous, { ...emptySaleLine, key: crypto.randomUUID() }])}
+                    onRemove={index => setExtraLines(previous => previous.filter((_, i) => i !== index - 1))}
+                    onCreateProduct={handleOpenProductDialog}/>
                 </Grid>
                 {/* Add delivery section */}
                 <Grid item xs={12}>
@@ -1590,11 +1439,11 @@ function DailySales() {
                           onChange={(e) => editingId ? setEditedSale(prev => ({ 
                             ...prev, 
                             is_promotional: e.target.value,
-                            delivery_charge: e.target.value ? 0 : prev.delivery_cost
+                            delivery_charge: e.target.value ? 0 : prev.delivery_charge
                           })) : setSaleData(prev => ({ 
                             ...prev, 
                             is_promotional: e.target.value,
-                            delivery_charge: e.target.value ? 0 : prev.delivery_cost
+                            delivery_charge: e.target.value ? 0 : prev.delivery_charge
                           }))}
                           label="Delivery Type"
                         >
@@ -1612,12 +1461,10 @@ function DailySales() {
                         value={editingId ? editedSale.delivery_cost : saleData.delivery_cost}
                         onChange={(e) => editingId ? setEditedSale(prev => ({ 
                           ...prev, 
-                          delivery_cost: e.target.value,
-                          delivery_charge: prev.is_promotional ? 0 : e.target.value
+                          delivery_cost: e.target.value
                         })) : setSaleData(prev => ({ 
                           ...prev, 
-                          delivery_cost: e.target.value,
-                          delivery_charge: prev.is_promotional ? 0 : e.target.value
+                          delivery_cost: e.target.value
                         }))}
                         InputProps={{
                           inputProps: { min: 0, step: 0.01 }
@@ -1625,7 +1472,7 @@ function DailySales() {
                       />
                     </Grid>
 
-                    {!editingId && !saleData.is_promotional && (
+                    {!activeForm.is_promotional && (
                       <Grid item xs={12} sm={4}>
                         <TextField
                           fullWidth
@@ -1647,170 +1494,31 @@ function DailySales() {
                     )}
                   </>
                 )}
-                {/* Add discount section */}
                 <Grid item xs={12}>
-                  <Typography variant="subtitle1" sx={{ mt: 2, mb: 1 }}>Discount Information</Typography>
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <FormControl fullWidth>
-                    <InputLabel>Discount Type</InputLabel>
-                    <Select
-                      value={editingId ? editedSale.discount_type : saleData.discount_type}
-                      onChange={(e) => editingId ? setEditedSale(prev => ({ 
-                        ...prev, 
-                        discount_type: e.target.value,
-                        discount_value: e.target.value ? prev.discount_value : 0
-                      })) : setSaleData(prev => ({ 
-                        ...prev, 
-                        discount_type: e.target.value,
-                        discount_value: e.target.value ? prev.discount_value : 0
-                      }))}
-                      label="Discount Type"
-                    >
-                      <MenuItem value="">No Discount</MenuItem>
-                      <MenuItem value={DISCOUNT_TYPES.PERCENTAGE}>Percentage (%)</MenuItem>
-                      <MenuItem value={DISCOUNT_TYPES.FIXED}>Fixed Amount ($)</MenuItem>
-                    </Select>
-                  </FormControl>
-                </Grid>
-
-                {(editingId ? editedSale.discount_type : saleData.discount_type) && (
-                  <Grid item xs={12} sm={6}>
-                    <TextField
-                      fullWidth
-                      label={(editingId ? editedSale.discount_type : saleData.discount_type) === DISCOUNT_TYPES.PERCENTAGE ? 'Discount Percentage' : 'Discount Amount'}
-                      type="number"
-                      value={editingId ? editedSale.discount_value : saleData.discount_value}
-                      onChange={(e) => editingId ? setEditedSale(prev => ({ 
-                        ...prev, 
-                        discount_value: e.target.value 
-                      })) : setSaleData(prev => ({ 
-                        ...prev, 
-                        discount_value: e.target.value 
-                      }))}
-                      InputProps={{
-                        inputProps: { 
-                          min: 0,
-                          max: (editingId ? editedSale.discount_type : saleData.discount_type) === DISCOUNT_TYPES.PERCENTAGE ? 100 : undefined,
-                          step: "0.01"
-                        },
-                        endAdornment: (
-                          <InputAdornment position="end">
-                            {(editingId ? editedSale.discount_type : saleData.discount_type) === DISCOUNT_TYPES.PERCENTAGE ? '%' : '$'}
-                          </InputAdornment>
-                        )
-                      }}
-                    />
-                  </Grid>
-                )}
-                {/* Add price summary section */}
-                {(editingId ? editedSale.quantity : saleData.quantity) && (editingId ? editedSale.unit_price : saleData.unit_price) && (
-                  <Box sx={{ mt: 3, p: 2, bgcolor: 'background.paper', borderRadius: 1 }}>
+                  <Paper variant="outlined" sx={{ p: 2, mt: 1 }}>
                     <Typography variant="h6" gutterBottom>Price Summary</Typography>
                     <Grid container spacing={1}>
-                      <Grid item xs={6}>
-                        <Typography>Subtotal:</Typography>
-                      </Grid>
-                      <Grid item xs={6}>
-                        <Typography align="right">
-                          ${(() => {
-                            const subtotal = (Number(editingId ? editedSale.quantity : saleData.quantity) * Number(editingId ? editedSale.unit_price : saleData.unit_price)) || 0;
-                            return subtotal.toFixed(2);
-                          })()}
-                        </Typography>
-                      </Grid>
-
-                      {(editingId ? editedSale.discount_type : saleData.discount_type) && (
-                        <>
-                          <Grid item xs={6}>
-                            <Typography color="error">
-                              Discount ({(editingId ? editedSale.discount_type : saleData.discount_type) === DISCOUNT_TYPES.PERCENTAGE 
-                                ? `${editingId ? editedSale.discount_value : saleData.discount_value}%`
-                                : `$${editingId ? editedSale.discount_value : saleData.discount_value}`}):
-                            </Typography>
-                          </Grid>
-                          <Grid item xs={6}>
-                            <Typography align="right" color="error">
-                              -${(() => {
-                                const quantity = Number(editingId ? editedSale.quantity : saleData.quantity);
-                                const unitPrice = Number(editingId ? editedSale.unit_price : saleData.unit_price);
-                                const discountType = editingId ? editedSale.discount_type : saleData.discount_type;
-                                const discountValue = Number(editingId ? editedSale.discount_value : saleData.discount_value) || 0;
-                                
-                                if (discountType === DISCOUNT_TYPES.PERCENTAGE) {
-                                  return ((quantity * unitPrice * discountValue) / 100).toFixed(2);
-                                }
-                                return discountValue.toFixed(2);
-                              })()}
-                            </Typography>
-                          </Grid>
-                        </>
-                      )}
-
-                      {(editingId ? editedSale.has_delivery : saleData.has_delivery) && (
-                        <>
-                          <Grid item xs={6}>
-                            <Typography>
-                              Delivery {(editingId ? editedSale.is_promotional : saleData.is_promotional) && '(Free)'}:
-                            </Typography>
-                          </Grid>
-                          <Grid item xs={6}>
-                            <Typography align="right">
-                              ${(() => {
-                                const isPromotional = editingId ? editedSale.is_promotional : saleData.is_promotional;
-                                if (isPromotional) return '0.00';
-                                
-                                const deliveryCharge = Number(editingId ? editedSale.delivery_charge : saleData.delivery_charge) || 0;
-                                return deliveryCharge.toFixed(2);
-                              })()}
-                            </Typography>
-                          </Grid>
-                        </>
-                      )}
-
-                      <Grid item xs={12}>
-                        <Divider sx={{ my: 1 }} />
-                      </Grid>
-
-                      <Grid item xs={6}>
-                        <Typography variant="h6">Total:</Typography>
-                      </Grid>
-                      <Grid item xs={6}>
-                        <Typography variant="h6" align="right">
-                          ${(() => {
-                            const quantity = Number(editingId ? editedSale.quantity : saleData.quantity);
-                            const unitPrice = Number(editingId ? editedSale.unit_price : saleData.unit_price);
-                            const subtotal = quantity * unitPrice;
-                            
-                            // Calculate discount
-                            const discountType = editingId ? editedSale.discount_type : saleData.discount_type;
-                            const discountValue = Number(editingId ? editedSale.discount_value : saleData.discount_value) || 0;
-                            const discount = discountType === DISCOUNT_TYPES.PERCENTAGE 
-                              ? (subtotal * discountValue) / 100 
-                              : discountValue;
-                            
-                            // Calculate delivery charge
-                            const hasDelivery = editingId ? editedSale.has_delivery : saleData.has_delivery;
-                            const isPromotional = editingId ? editedSale.is_promotional : saleData.is_promotional;
-                            const deliveryCharge = hasDelivery && !isPromotional 
-                              ? Number(editingId ? editedSale.delivery_charge : saleData.delivery_charge) 
-                              : 0;
-                            
-                            // Calculate total
-                            return (subtotal - discount + deliveryCharge).toFixed(2);
-                          })()}
-                        </Typography>
-                      </Grid>
+                      <Grid item xs={6}>Products subtotal</Grid>
+                      <Grid item xs={6} textAlign="right">${orderSubtotal(draftOrder).toFixed(2)}</Grid>
+                      <Grid item xs={6}>Discount</Grid>
+                      <Grid item xs={6} textAlign="right">−${orderDiscount(draftOrder).toFixed(2)}</Grid>
+                      {activeForm.has_delivery && <>
+                        <Grid item xs={6}>Delivery charge (customer)</Grid>
+                        <Grid item xs={6} textAlign="right">${customerDelivery(activeForm).toFixed(2)}</Grid>
+                      </>}
+                      <Grid item xs={12}><Divider/></Grid>
+                      <Grid item xs={6}><Typography variant="h6">Total</Typography></Grid>
+                      <Grid item xs={6} textAlign="right"><Typography variant="h6">${orderTotal(draftOrder).toFixed(2)}</Typography></Grid>
                     </Grid>
-                  </Box>
-                )}
+                  </Paper>
+                </Grid>
               </Grid>
             </Box>
           </DialogContent>
           <DialogActions>
-            <Button type="button" onClick={handleCancel}>Cancel</Button>
-            <Button type="submit" variant="contained" color="primary">
-              Save
+            <Button type="button" disabled={savingSale} onClick={handleCancel}>Cancel</Button>
+            <Button type="submit" variant="contained" color="primary" disabled={savingSale}>
+              {savingSale ? 'Saving…' : 'Save'}
             </Button>
           </DialogActions>
         </form>
@@ -2042,42 +1750,14 @@ function DailySales() {
                       Sale Summary
                     </Typography>
                     <Grid container spacing={2}>
-                      <Grid item xs={6}>
-                        <Typography variant="subtitle2" color="text.secondary">
-                          Product
-                        </Typography>
-                        <Typography variant="body1">
-                          {detailsDialog.sale.products?.name || 'N/A'}
-                        </Typography>
-                      </Grid>
-                      <Grid item xs={6}>
-                        <Typography variant="subtitle2" color="text.secondary">
-                          Quantity
-                        </Typography>
-                        <Typography variant="body1">
-                          {detailsDialog.sale.quantity}
-                        </Typography>
-                      </Grid>
-                      <Grid item xs={6}>
-                        <Typography variant="subtitle2" color="text.secondary">
-                          Unit Price
-                        </Typography>
-                        <Typography variant="body1">
-                          ${detailsDialog.sale.unit_price}
-                        </Typography>
-                      </Grid>
-                      <Grid item xs={6}>
-                        <Typography variant="subtitle2" color="text.secondary">
-                          Discount
-                        </Typography>
-                        <Typography variant="body1">
-                          ${detailsDialog.sale.discount_value || '0'}
-                        </Typography>
-                      </Grid>
+                      <Grid item xs={12}><OrderLineSummary sale={detailsDialog.sale}/></Grid>
+                      {detailsDialog.sale.has_delivery && <Grid item xs={12}>
+                        Delivery: ${customerDelivery(detailsDialog.sale).toFixed(2)}
+                      </Grid>}
                       <Grid item xs={12}>
                         <Divider sx={{ my: 1 }} />
                         <Typography variant="h6" color="primary" sx={{ mt: 1 }}>
-                          Total Price: ${(detailsDialog.sale.quantity * detailsDialog.sale.unit_price).toFixed(2)}
+                          Total Price: ${orderTotal(detailsDialog.sale).toFixed(2)}
                         </Typography>
                       </Grid>
                     </Grid>

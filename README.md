@@ -68,3 +68,13 @@ This section has moved here: [https://facebook.github.io/create-react-app/docs/d
 ### `npm run build` fails to minify
 
 This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+
+## Mixed-product sales
+
+In **Daily Sales → New Sale**, choose the customer and use **Add product** for each additional item. Enter one courier and one customer delivery charge for the sale. **Create catalog product** is separate from adding a line to a sale.
+
+Deploy `supabase/migrations/20261217084613_group_sales_into_orders.sql` to the Danil Portal database **before** deploying the client. It adds two nullable columns, two constraints, and a partial unique index to `public.sales`. Existing sales and their amounts are untouched, and the previous client can continue to write standalone sales. The new client inserts every line in a single PostgREST request; line 1 owns the delivery. Dashboard and customer history count each group once, while product reporting still counts the individual units. If an insert's outcome is uncertain, check Daily Sales before starting the order again.
+
+Quick Entry and past orders are not migrated or merged. Mixed-product line items are read-only after saving; the date and delivery workflow still work for the sale. The database currently has no stock balance to deduct from; the sale records each product and its actual quantity.
+
+Verification: `CI=true npm test -- --watchAll=false --runInBand` and `npm run build`. For a staging smoke test, create a test order with one $6 Danil and one $3 Skinno, a $1.50 customer delivery charge and a $1.25 company delivery cost, then verify it appears once in Daily Sales at $10.50 with both products. Confirm a standalone sale still works. Do not create test customer orders in production.

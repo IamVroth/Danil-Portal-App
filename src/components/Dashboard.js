@@ -6,6 +6,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTo
 import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { supabase } from '../config/supabase';
+import { lineNet as amount, orderKey, primarySaleLine } from '../constants/orderSales';
 
 const iso = date => date.format('YYYY-MM-DD');
 const currency = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
@@ -43,19 +44,13 @@ async function rows(table, fields, range, signal) {
   }
 }
 
-function amount(sale) {
-  const gross = sale.quantity * sale.unit_price;
-  const discount = Number(sale.discount_value || 0);
-  return gross - (sale.discount_type === 'percentage' ? gross * discount / 100 : discount);
-}
-
 async function report(range, signal) {
   const start = dayjs(range.start);
   const days = dayjs(range.end).diff(start,'day') + 1;
   const previous = {start:iso(start.subtract(days,'day')), end:iso(start.subtract(1,'day'))};
   const fields = 'quantity,unit_price,discount_type,discount_value';
   const [sales, prior, expenses, purchases, customers] = await Promise.all([
-    rows('sales',fields + ',date,customer_id,customers(name),delivery_cost,delivery_companies(name)',range,signal),
+    rows('sales',fields + ',id,order_group_id,order_line_number,date,customer_id,customers(name),product_id,products(name),has_delivery,delivery_cost,delivery_companies(name)',range,signal),
     rows('sales',fields,previous,signal),
     rows('expenses','amount',range,signal),
     rows('purchases','total_amount',range,signal),
@@ -63,6 +58,7 @@ async function report(range, signal) {
   ]);
   const buyers = new Map();
   const carriers = new Map();
+  const products = new Map();
   const daily = new Map();
   let income = 0;
   let delivery = 0;
@@ -70,17 +66,21 @@ async function report(range, signal) {
     const value = amount(sale);
     income += value;
     daily.set(sale.date,(daily.get(sale.date) || 0) + value);
+    const product = products.get(sale.product_id) || {name:sale.products?.name || 'Unknown product', total:0, count:0};
+    product.total += value;
+    product.count += Number(sale.quantity);
+    products.set(sale.product_id, product);
     if (sale.customer_id) {
       const buyer = buyers.get(sale.customer_id) || {name:sale.customers?.name || 'Unknown customer', total:0, count:0};
       buyer.total += value;
-      buyer.count++;
+      if (primarySaleLine(sale)) buyer.count++;
       buyers.set(sale.customer_id,buyer);
     }
-    if (sale.delivery_cost != null) {
+    if (primarySaleLine(sale) && sale.has_delivery) {
       const name = sale.delivery_companies?.name || 'Unassigned';
       const carrier = carriers.get(name) || {name,total:0,count:0};
-      carrier.total += Number(sale.delivery_cost);
-      delivery += Number(sale.delivery_cost);
+      carrier.total += Number(sale.delivery_cost || 0);
+      delivery += Number(sale.delivery_cost || 0);
       carrier.count++;
       carriers.set(name,carrier);
     }
@@ -102,10 +102,10 @@ async function report(range, signal) {
   const before = prior.reduce((n,s)=>n+amount(s),0);
   const ranked = map => [...map.values()].sort((a,b)=>b.total-a.total);
   return {
-    income, costs, spent:costs.reduce((n,[,value])=>n+value,0), orders:sales.length,
+    income, costs, spent:costs.reduce((n,[,value])=>n+value,0), orders:new Set(sales.map(orderKey)).size,
     change:before ? (income-before)/before*100 : null,
     daily:series, monthly:Array.from(months,([date,value])=>({date,value})),
-    buyers:ranked(buyers), carriers:ranked(carriers), customers:customers.length,
+    buyers:ranked(buyers), carriers:ranked(carriers), products:ranked(products), customers:customers.length,
     added:customers.filter(c=>c.created_at && iso(dayjs(c.created_at))>=range.start && iso(dayjs(c.created_at))<=range.end).length,
   };
 }
@@ -120,7 +120,7 @@ function Ranking({title,items,unit,detail}) {
         <Stack key={i} direction="row" spacing={2} alignItems="center" justifyContent="space-between"
           sx={{py:1.25,borderTop:1,borderColor:'divider'}}>
           <Box sx={{minWidth:0,overflowWrap:'anywhere'}}>{name}
-            <Typography variant="body2" color="text.secondary">{count} {count===1 ? (unit==='orders' ? 'order' : 'delivery') : unit} · {money(total/count)} avg.</Typography>
+            <Typography variant="body2" color="text.secondary">{count} {count===1 ? (unit==='orders' ? 'order' : unit==='units' ? 'unit' : 'delivery') : unit} · {money(count ? total/count : 0)} avg.</Typography>
           </Box>
           <strong>{money(total)}</strong>
         </Stack>)}
@@ -194,6 +194,7 @@ function Overview({data}) {
       <Ranking title="Top customers" items={data.buyers.slice(0,5)} unit="orders"
         detail={data.buyers.length+' buyers · '+data.added+' new registrations · '+data.customers+' customers overall'}/>
       <Ranking title="Delivery companies" items={data.carriers} unit="deliveries" detail="Delivery costs by company"/>
+      <Ranking title="Sales by product" items={data.products} unit="units" detail="Units sold and product revenue after discounts, excluding delivery"/>
     </Box>
   </>;
 }
@@ -222,7 +223,7 @@ export default function Dashboard() {
   return <Stack spacing={2} sx={{width:'100%',maxWidth:1500}}>
     <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
       <Typography component="h1" variant="h4">Dashboard</Typography>
-      <Button component={Link} to="/quick-entry" variant="contained" startIcon={<Add/>}>New sale</Button>
+      <Button component={Link} to="/sales" variant="contained" startIcon={<Add/>}>Daily Sales</Button>
     </Stack>
     <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
       <TextField select size="small" value={period} SelectProps={{inputProps:{'aria-label':'Report period'}}}

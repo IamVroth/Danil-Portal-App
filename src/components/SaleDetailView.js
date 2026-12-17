@@ -7,29 +7,16 @@ import {
   Grid,
   Divider,
   Chip,
-  useTheme,
-  useMediaQuery,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
 import dayjs from 'dayjs';
-import { DELIVERY_STATUSES } from './DailySales';
+import OrderLineSummary from './OrderLineSummary';
+import { customerDelivery, orderTotal } from '../constants/orderSales';
 
 const SaleDetailView = ({ sale, onBack, onEdit, getDeliveryStatusColor }) => {
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   
-  // Calculate total with delivery charge and discount
-  const total = (() => {
-    const subtotal = sale.quantity * sale.unit_price;
-    const discount = sale.discount_type === 'PERCENTAGE'
-      ? (subtotal * sale.discount_value) / 100
-      : (sale.discount_value || 0);
-    const deliveryCharge = sale.has_delivery && !sale.is_promotional
-      ? (sale.delivery_charge || 0)
-      : 0;
-    return (subtotal - discount + deliveryCharge).toFixed(2);
-  })();
+  const total = orderTotal(sale).toFixed(2);
 
   return (
     <Box sx={{ 
@@ -190,67 +177,8 @@ const SaleDetailView = ({ sale, onBack, onEdit, getDeliveryStatusColor }) => {
                 Sale Information
               </Typography>
               <Grid container spacing={2}>
-                <Grid item xs={12} sm={6}>
-                  <Typography 
-                    variant="subtitle2" 
-                    color="text.secondary"
-                    sx={{ fontSize: 'calc(12px + 0.5vw)' }}
-                  >
-                    Product
-                  </Typography>
-                  <Typography 
-                    variant="body1"
-                    sx={{ fontSize: 'calc(14px + 0.5vw)' }}
-                  >
-                    {sale.products?.name || 'N/A'}
-                  </Typography>
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <Typography 
-                    variant="subtitle2" 
-                    color="text.secondary"
-                    sx={{ fontSize: 'calc(12px + 0.5vw)' }}
-                  >
-                    Quantity
-                  </Typography>
-                  <Typography 
-                    variant="body1"
-                    sx={{ fontSize: 'calc(14px + 0.5vw)' }}
-                  >
-                    {sale.quantity}
-                  </Typography>
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <Typography 
-                    variant="subtitle2" 
-                    color="text.secondary"
-                    sx={{ fontSize: 'calc(12px + 0.5vw)' }}
-                  >
-                    Unit Price
-                  </Typography>
-                  <Typography 
-                    variant="body1"
-                    sx={{ fontSize: 'calc(14px + 0.5vw)' }}
-                  >
-                    ${sale.unit_price}
-                  </Typography>
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <Typography 
-                    variant="subtitle2" 
-                    color="text.secondary"
-                    sx={{ fontSize: 'calc(12px + 0.5vw)' }}
-                  >
-                    Discount
-                  </Typography>
-                  <Typography 
-                    variant="body1"
-                    sx={{ fontSize: 'calc(14px + 0.5vw)' }}
-                  >
-                    ${sale.discount_value || '0'}
-                    {sale.discount_type === 'PERCENTAGE' ? '%' : ''}
-                  </Typography>
-                </Grid>
+                <Grid item xs={12}><OrderLineSummary sale={sale}/></Grid>
+                {sale.has_delivery && <Grid item xs={12}>Delivery: ${customerDelivery(sale).toFixed(2)}</Grid>}
                 <Grid item xs={12}>
                   <Divider sx={{ my: 2 }} />
                   <Typography 
