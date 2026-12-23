@@ -42,6 +42,7 @@ import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import dayjs from 'dayjs';
+import { splitOrders, draftKey, saleBatch, removeProduct } from '../constants/batchOrders';
 import supabase from '../supabaseClient';
 import { DANIL_OFFERS, money, offerLineNotes, quoteOffer, resolveOfferProduct } from '../constants/danilOffers';
 import { readSalesCsv, template, totals } from '../constants/salesCsv';
@@ -201,24 +202,34 @@ const QuickSalesEntry = () => {
     if (rows.length === 1) {
       setRows([createEmptyRow()]);
     } else {
-      setRows(rows.filter((_, i) => i !== index));
+      setRows(removeProduct(rows, index));
     }
   };
 
-  // Duplicate row
-  const duplicateRow = (index) => {
-    const rowToDuplicate = { ...rows[index], id: `temp-${Date.now()}-${rows.length}` };
-    const newRows = [...rows];
-    newRows.splice(index + 1, 0, rowToDuplicate);
-    setRows(newRows);
+  const addProduct = index => {
+    const header = rows[index];
+    const orderId = draftKey(header);
+    const next = [...rows];
+    const end = index + rows.filter(row => draftKey(row) === orderId).length;
+    next.splice(end, 0, { ...createEmptyRow(rows.length), orderId,
+      date: header.date, customer: header.customer });
+    setRows(next);
   };
 
-  // Update row field
+  const duplicateRow = index => {
+    const order = rows.filter(row => draftKey(row) === draftKey(rows[index]));
+    const orderId = 'copy-' + Date.now();
+    const copy = order.map((row, i) => ({ ...row, id: orderId + '-' + i, orderId }));
+    const next = [...rows];
+    next.splice(index + order.length, 0, ...copy);
+    setRows(next);
+  };
+
   const updateRow = (index, field, value) => {
     const newRows = [...rows];
-    const groupId = rows[index].offerLine?.groupId;
-    if (groupId && ['date', 'customer'].includes(field)) {
-      setRows(rows.map(row => row.offerLine?.groupId === groupId ? { ...row, [field]: value } : row));
+    const key = draftKey(rows[index]);
+    if (['date', 'customer'].includes(field)) {
+      setRows(rows.map(row => draftKey(row) === key ? { ...row, [field]: value } : row));
       return;
     }
     newRows[index] = { ...newRows[index], [field]: value };
@@ -244,7 +255,7 @@ const QuickSalesEntry = () => {
     setRows(current => {
       const last = current[current.length - 1];
       // Reuse a blank draft (including a customer chosen before the offer).
-      const canReuse = last && !last.product && !last.quantity && !last.unit_price
+      const canReuse = last && !last.orderId && !last.offerLine && !last.product && !last.quantity && !last.unit_price
         && !last.discount_type && !last.has_delivery && !last.notes;
       const date = last?.date || dayjs();
       const lines = offerQuote.items.map((line, index) => ({
@@ -270,7 +281,7 @@ const QuickSalesEntry = () => {
       if (row.offerLine?.groupId !== groupId) return row;
       const { offerLine, ...custom } = row;
       return {
-        ...custom,
+        ...custom, orderId: groupId,
         notes: [row.notes, 'Converted from ' + offerLine.code + '. Original order ref: ' + groupId].filter(Boolean).join(' | '),
       };
     }));
@@ -309,7 +320,7 @@ const QuickSalesEntry = () => {
     if (!row.date?.isValid()) errors.push('Valid date required');
     if (!row.customer) errors.push('Customer required');
     if (!row.product) errors.push('Product required');
-    if (!row.quantity || parseFloat(row.quantity) <= 0) errors.push('Valid quantity required');
+    if (!Number.isSafeInteger(Number(row.quantity)) || Number(row.quantity) <= 0) errors.push('Valid quantity required');
     if (!row.unit_price || parseFloat(row.unit_price) <= 0) errors.push('Valid price required');
     if (row.has_delivery && !row.delivery_company) errors.push('Delivery company required');
     return errors;
@@ -340,7 +351,8 @@ const QuickSalesEntry = () => {
       }
 
       // Prepare data for insertion
-      const salesData = validRows.map(({ row }) => {
+      const orders = splitOrders(validRows, item => draftKey(item.row));
+      const salesData = saleBatch(orders.map(order => order.map(({ row }) => {
         const quantity = parseFloat(row.quantity);
         const unitPrice = parseFloat(row.unit_price);
         return {
@@ -359,16 +371,16 @@ const QuickSalesEntry = () => {
           is_promotional: row.is_promotional,
           notes: offerLineNotes(row, rows),
         };
-      });
+      })));
 
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('sales')
         .insert(salesData)
         .select();
 
       if (error) throw error;
 
-      showSnackbar(`Successfully saved ${data.length} sale(s)!`, 'success');
+      showSnackbar(`Successfully saved ${orders.length} sale(s)!`, 'success');
       
       // Reset to single empty row but keep the date from last entry
       const lastDate = rows[rows.length - 1]?.date || dayjs();
@@ -560,6 +572,15 @@ const QuickSalesEntry = () => {
         });
       }
     }
+    if (!plan.errors.length && plan.mode !== "standard") {
+      for (const group of splitOrders(plan.items, item => item.ref)) {
+        try {
+          saleBatch([group.map(item => item.sale)], () => "preview");
+        } catch (error) {
+          plan.errors.push({ lineNumber: group[0].row.lineNumber, errors: [error.message] });
+        }
+      }
+    }
     return plan;
   };
 
@@ -599,11 +620,12 @@ const QuickSalesEntry = () => {
       const createdIds = new Map(created.map(customer => [
         plan.mode === 'orders' ? customer.phone : customer.name.trim().toLowerCase(), customer.id
       ]));
-      const salesData = plan.items.map(item => {
+      const groups = splitOrders(plan.items, item => plan.mode === 'standard' ? null : item.ref);
+      const salesData = saleBatch(groups.map(group => group.map(item => {
         const customerId = item.sale.customer_id || createdIds.get(item.newCustomerKey);
         if (!customerId) throw new Error('A customer record could not be verified. No sale was submitted.');
         return { ...item.sale, customer_id: customerId };
-      });
+      })));
       const { data, error } = await supabase.from('sales').insert(salesData).select('id');
       if (error) throw error;
       showSnackbar('Successfully imported ' + data.length + ' sales line(s).', 'success');
@@ -642,6 +664,10 @@ const QuickSalesEntry = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [rows, csvDialogOpen, loading]);
 
+  const orders = splitOrders(rows, draftKey);
+  const first = index => !index || draftKey(rows[index]) !== draftKey(rows[index - 1]);
+  const previewOrders = splitOrders(csvPreview, row => row.orderId ||
+    (csvPlan?.mode === 'historical' ? orderRef(row.notes) : null));
   const showDelivery = rows.some(row => row.has_delivery);
   return (
     <LocalizationProvider dateAdapter={AdapterDayjs}>
@@ -673,10 +699,14 @@ const QuickSalesEntry = () => {
           </Stack>
         </Box>
 
+        <Typography variant="body2" sx={{ mb: 2 }}>
+          CSV · Repeat the Order ID for each product. Enter date, customer and delivery once on the first line.
+          Use a new ID for each separate order.
+        </Typography>
         <Paper variant="outlined" aria-label="Offer presets" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2 }}>
           <Typography variant="h6" component="h2">Offer presets</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Add an offer at the listed price, or use Add Row below for a custom order.
+            Use Add Row for a separate order or Add product for the same customer and delivery.
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}>
             <TextField id="order-offer" select size="small" label="Offer" value={offerCode} sx={{ minWidth: { sm: 300 } }}
@@ -722,7 +752,7 @@ const QuickSalesEntry = () => {
                 startIcon={<AddIcon />}
                 onClick={addRow}
               >
-                Add Row
+                Add Row · New order
               </Button>
             </Tooltip>
             <Tooltip title="Save All (Ctrl+S)">
@@ -745,6 +775,7 @@ const QuickSalesEntry = () => {
               Clear All
             </Button>
             <Box sx={{ flexGrow: 1 }} />
+            <Chip label={orders.length + (orders.length === 1 ? " order" : " orders")} />
             <Typography variant="h6" component="div" sx={{ alignSelf: 'center' }}>
               {rows.length} {rows.length===1?'row':'rows'} · ${rows.reduce((sum,row)=>sum+calculateRowTotal(row),0).toFixed(2)}
             </Typography>
@@ -771,13 +802,13 @@ const QuickSalesEntry = () => {
                 {rows.map((row, index) => (
                   <TableRow key={row.id} hover>
                     <TableCell data-label="Row">
-                      {index + 1}
+                      {first(index) ? "Order " + (orders.findIndex(group => group[0] === row) + 1) : "↳"}
                       {row.offerLine && <Chip size="small" label={row.offerLine.code} sx={{ ml: 0.5 }} />}
                     </TableCell>
                     
                     {/* Date */}
                     <TableCell data-label="Date">
-                      <DatePicker
+                      {first(index) && <DatePicker
                         value={row.date}
                         onChange={(newValue) => updateRow(index, 'date', newValue)}
                         slotProps={{
@@ -788,12 +819,12 @@ const QuickSalesEntry = () => {
                             inputRef: index === 0 ? firstInputRef : null,
                           }
                         }}
-                      />
+                      />}
                     </TableCell>
 
                     {/* Customer */}
                     <TableCell data-label="Customer *">
-                      <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
+                      {first(index) && <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                         <Autocomplete
                           value={row.customer}
                           onChange={(e, newValue) => updateRow(index, 'customer', newValue)}
@@ -840,7 +871,7 @@ const QuickSalesEntry = () => {
                             <PersonAddIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
-                      </Box>
+                      </Box>}
                     </TableCell>
 
                     {/* Product */}
@@ -951,7 +982,7 @@ const QuickSalesEntry = () => {
 
                     {/* Has Delivery */}
                     <TableCell data-label="Delivery">
-                      <FormControlLabel sx={{m:0}}
+                      {first(index) && <FormControlLabel sx={{m:0}}
                         control={
                           <Switch
                             size="small"
@@ -962,7 +993,7 @@ const QuickSalesEntry = () => {
                           />
                         }
                         label=""
-                      />
+                      />}
                     </TableCell>
 
                     {showDelivery && <TableCell data-label="Delivery details" className={row.has_delivery ? "" : "empty-delivery"}>
@@ -1017,15 +1048,23 @@ const QuickSalesEntry = () => {
                     <TableCell data-label="Total">
                       <Typography variant="body2" fontWeight="bold">
                         ${calculateRowTotal(row).toFixed(2)}
+                        {first(index) && (() => {
+                          const lines = orders.find(group => group[0] === row);
+                          return lines.length > 1 && <Box>Order ${lines.reduce((sum, line) =>
+                            sum + calculateRowTotal(line), 0).toFixed(2)}</Box>;
+                        })()}
                       </Typography>
                     </TableCell>
 
                     {/* Actions */}
                     <TableCell data-label="Actions">
                       <Stack direction="row" spacing={0.5}>
-                        {!row.offerLine && (
-                          <Tooltip title="Duplicate">
-                            <IconButton size="small" onClick={() => duplicateRow(index)} color="primary" aria-label="Duplicate row">
+                        {!row.offerLine && first(index) && (
+                          <Button size="small" onClick={() => addProduct(index)}>Add product</Button>
+                        )}
+                        {!row.offerLine && first(index) && (
+                          <Tooltip title="Duplicate order">
+                            <IconButton size="small" onClick={() => duplicateRow(index)} color="primary" aria-label="Duplicate order">
                               <CopyIcon fontSize="small" />
                             </IconButton>
                           </Tooltip>
@@ -1139,7 +1178,7 @@ const QuickSalesEntry = () => {
             )}
             {csvPlan && csvPlan.mode !== 'standard' && !csvPlan.errors.length && (
               <Alert severity="info" sx={{ mb: 2 }}>
-                {new Set(csvPlan.items.map(item => item.ref)).size} orders · {csvPlan.items.length} sales lines.
+                {new Set(csvPlan.items.map(item => item.ref)).size} {previewOrders.length === 1 ? "order" : "orders"} · {csvPlan.items.length} product lines.
                 {csvPlan.newCustomers.size > 0 && (
                   <FormControlLabel sx={{ display: 'flex', mt: 0.5 }} control={
                     <Switch checked={allowNewCustomers} disabled={loading}
@@ -1179,10 +1218,13 @@ const QuickSalesEntry = () => {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {csvPreview.map((row, i) => (
-                    <TableRow key={i}>
+                  {previewOrders.flatMap(group => group.map((row, i) => (
+                    <TableRow key={row.lineNumber}>
                       <TableCell>{row.lineNumber}</TableCell>
-                      <TableCell>{row.orderId || orderRef(row.notes) || '-'}</TableCell>
+                      <TableCell>{row.orderId || orderRef(row.notes) || '-'}
+                        {!i && group.length > 1 && !csvErrors.length &&
+                          <Box>Order ${group.reduce((sum, item) => sum + totals(item).total, 0).toFixed(2)}</Box>}
+                      </TableCell>
                       <TableCell>{row.date}</TableCell>
                       <TableCell>{row.customerName}<br/>{row.phone} {row.location}</TableCell>
                       {csvPlan && csvPlan.mode !== 'standard' && (
@@ -1201,7 +1243,7 @@ const QuickSalesEntry = () => {
                       <TableCell>{!csvErrors.length && "$"+totals(row).total.toFixed(2)}</TableCell>
                       <TableCell>{row.paymentMethod} {row.paymentStatus}</TableCell>
                     </TableRow>
-                  ))}
+                  )))}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -1236,3 +1278,4 @@ const QuickSalesEntry = () => {
 };
 
 export default QuickSalesEntry;
+

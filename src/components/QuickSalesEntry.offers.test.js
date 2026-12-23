@@ -159,3 +159,69 @@ test('new CSV verifies the order again before writing and stops a concurrent rep
   await screen.findByText(/Order A-1 already exists/);
   expect(mockInsert).not.toHaveBeenCalled();
 });
+
+
+test('add product saves two items with one shared customer and one delivery', async () => {
+  const original = window.crypto.randomUUID;
+  window.crypto.randomUUID = () => '11111111-1111-4111-8111-111111111111';
+  try {
+    render(<QuickSalesEntry />);
+    const table = within(screen.getByRole('table', {name:'Sales entries'}));
+    fireEvent.click(table.getByRole('button', {name:'Add product'}));
+    const pick = async (input, value) => {
+      fireEvent.change(input, {target:{value}});
+      fireEvent.click(await screen.findByRole('option', {name:new RegExp(value)}));
+    };
+    await pick(table.getByPlaceholderText('Search customer'), 'Test Customer');
+    const products = table.getAllByPlaceholderText('Search product');
+    await pick(products[0], 'Danil Lotion');
+    await pick(products[1], 'Skinno Cream');
+    table.getAllByRole('spinbutton',{name:'Qty'}).forEach((input,i) =>
+      fireEvent.change(input, {target:{value:i ? '1' : '2'}}));
+    fireEvent.click(table.getByRole('checkbox',{name:'Delivery'}));
+    await pick(table.getByPlaceholderText('Company'), 'Test Courier');
+    fireEvent.change(table.getByPlaceholderText('Cost'), {target:{value:'1.25'}});
+    fireEvent.click(screen.getByRole('button',{name:/^Save All/}));
+    expect(mockInsert).toHaveBeenCalledTimes(1);
+    const lines = mockInsert.mock.calls[0][0];
+    expect(lines).toMatchObject([
+      {order_line_number:1, customer_id:'c1', delivery_cost:1.25, product_id:'p1', quantity:2},
+      {order_line_number:2, customer_id:'c1', delivery_cost:0, product_id:'p2', quantity:1},
+    ]);
+    expect(lines[0].order_group_id).toBe(lines[1].order_group_id);
+    await screen.findByText('Successfully saved 1 sale(s)!');
+  } finally {
+    window.crypto.randomUUID = original;
+  }
+}, 30000);
+
+test('CSV preview and insert keep repeated IDs together with delivery once', async () => {
+  const original = window.crypto.randomUUID;
+  window.crypto.randomUUID = () => '22222222-2222-4222-8222-222222222222';
+  try {
+    const current = supabase.from.getMockImplementation();
+    supabase.from.mockImplementation(table => table !== 'sales' ? current(table) : {
+      select: () => ({ or: () => ({ order: () => ({ range: async () => ({data:[]}) }) }) }),
+      insert: mockInsert,
+    });
+    const {container} = render(<QuickSalesEntry />);
+    const file = new File([
+      'Order ID,Date,Customer Name,Product Name,Quantity,Unit Price,Has Delivery,Delivery Company,Delivery Charge,Delivery Cost\n',
+      'M1,2026-12-01,Test Customer,Danil Lotion,2,6,true,Test Courier,0,1.25\n',
+      'M1,,,Skinno Cream,1,3,,,,',
+    ],'orders.csv',{type:'text/csv'});
+    fireEvent.change(container.querySelector('input[type=file]'),{target:{files:[file]}});
+    await screen.findByText('Order $15.00');
+    const button = screen.getByRole('button',{name:'Import 2 Row(s)'});
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(mockInsert).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(mockInsert).toHaveBeenCalledTimes(1));
+    const lines = mockInsert.mock.calls[0][0];
+    expect(lines.map(line => line.order_line_number)).toEqual([1,2]);
+    expect(lines[0].order_group_id).toBe(lines[1].order_group_id);
+    expect(lines.map(line => line.delivery_cost)).toEqual([1.25,0]);
+  } finally {
+    window.crypto.randomUUID = original;
+  }
+}, 30000);
