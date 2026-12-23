@@ -50,10 +50,15 @@ export function readSalesCsv(text) {
     const row = {lineNumber};
     for (const k of Object.keys(columns)) row[k] = (values[keys.indexOf(k)] || '').trim();
     row.orderId = row.orderId.toUpperCase();
+    const previous = modern && groups.get(row.orderId);
+    if (previous) {
+      row.date = row.date || previous.date || "";
+      row.customerName = row.customerName || previous.customerName || "";
+    }
     if (modern && !/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(row.orderId)) issues.push('Order ID required (letters, digits, dots, hyphens or underscores).');
     if (!/^\d{4}-\d\d-\d\d$/.test(row.date) || dayjs(row.date).format('YYYY-MM-DD') !== row.date) issues.push('Use a valid YYYY-MM-DD date.');
     if (!row.customerName || !row.productName) issues.push('Customer and product names required.');
-    if (!number(row.quantity) || Number(row.quantity)<=0) issues.push('Invalid quantity.');
+    if (!number(row.quantity) || !Number.isSafeInteger(Number(row.quantity)) || Number(row.quantity)<=0) issues.push('Invalid quantity.');
     if (!number(row.unitPrice)) issues.push('Invalid unit price.');
     for (const k of ['discountValue','deliveryCharge','deliveryCost']) {
       if (row[k] && !number(row[k])) issues.push('Invalid '+columns[k]);
@@ -96,3 +101,4 @@ export function readSalesCsv(text) {
   }
   return {rows,errors};
 }
+
